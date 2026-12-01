@@ -5,14 +5,13 @@ package launcher
 import (
 	"fmt"
 	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/MartinKerhat/AccessWorkspace/launcher/internal/payload"
 )
 
 // runRDPPlatform is the Windows RDP flow: temporary Credential Manager
-// handoff (cmdkey), a stable signed .rdp profile, and mstsc.
+// handoff (wincred_windows.go), a stable signed .rdp profile, and mstsc.
 func runRDPPlatform(item payload.LaunchPayload, host string, port string, gatewayHost string) error {
 	args := buildRDPArgs(host, port, item.Metadata)
 
@@ -21,31 +20,34 @@ func runRDPPlatform(item payload.LaunchPayload, host string, port string, gatewa
 		payload.MetadataString(item.Metadata, "username"),
 	)
 	secret := payload.MetadataSecret(item.Metadata, "secretValue")
-	cmdkeyTargets := []string{}
+	stored := []storedCredential{}
+	// Until mstsc runs, nothing else would remove the entries again.
+	handedOver := false
+	defer func() {
+		if !handedOver {
+			clearWindowsCredentials(stored)
+		}
+	}()
 	if login != "" && secret != "" {
-		cmdkeyTargets = buildRDPStoredCredentialTargets(host, port)
-		for _, target := range cmdkeyTargets {
-			cmdkey := exec.Command("cmdkey.exe", "/generic:"+target, "/user:"+login, "/pass:"+secret)
-			hideWindow(cmdkey)
-			if output, err := cmdkey.CombinedOutput(); err != nil {
-				return fmt.Errorf("store rdp credentials: %w (%s)", err, strings.TrimSpace(string(output)))
+		for _, target := range buildRDPStoredCredentialTargets(host, port) {
+			if err := writeWindowsCredential(credTypeGeneric, target, login, secret); err != nil {
+				return fmt.Errorf("store rdp credentials: %w", err)
 			}
+			stored = append(stored, storedCredential{Target: target, Type: credTypeGeneric})
 		}
 		if gatewayHost != "" {
 			// The RD Gateway is a second authenticated hop and its credential
 			// lookup does NOT use the generic TERMSRV/* entries that satisfy the
 			// target hop — it reads a DOMAIN-type credential for the bare gateway
 			// hostname (exactly what Windows stores when "remember me" is ticked
-			// on the gateway prompt). cmdkey /add: creates that domain-type entry;
-			// /generic: does not work here (verified: mstsc still prompted).
-			gatewayCred := exec.Command("cmdkey.exe", "/add:"+gatewayHost, "/user:"+login, "/pass:"+secret)
-			hideWindow(gatewayCred)
-			if output, err := gatewayCred.CombinedOutput(); err != nil {
-				return fmt.Errorf("store rdp gateway credentials: %w (%s)", err, strings.TrimSpace(string(output)))
+			// on the gateway prompt). A generic entry does not work here
+			// (verified: mstsc still prompted).
+			if err := writeWindowsCredential(credTypeDomainPassword, gatewayHost, login, secret); err != nil {
+				return fmt.Errorf("store rdp gateway credentials: %w", err)
 			}
-			cmdkeyTargets = append(cmdkeyTargets, gatewayHost)
+			stored = append(stored, storedCredential{Target: gatewayHost, Type: credTypeDomainPassword})
 		}
-		Logf("rdp: stored credentials for %v", cmdkeyTargets)
+		Logf("rdp: stored credentials for %d targets", len(stored))
 	} else {
 		Logf("rdp: no stored credentials (login present=%t, secret present=%t)", login != "", secret != "")
 	}
@@ -88,9 +90,8 @@ func runRDPPlatform(item payload.LaunchPayload, host string, port string, gatewa
 	}
 	Logf("rdp: mstsc started (pid=%d, args=%v)", command.Process.Pid, args)
 	go focusLaunchedWindow(command.Process.Pid)
-	if len(cmdkeyTargets) > 0 {
-		go clearRDPCredentialsLater(cmdkeyTargets)
-	}
+	handedOver = true
+	clearRDPCredentialsWhenDone(stored, command.Process.Pid)
 	// mstsc exiting within the watch window means no connection window ever
 	// appeared (rejected signature, corrupt profile, ...). Without this check
 	// the web app reports a successful hand-off while nothing happens.

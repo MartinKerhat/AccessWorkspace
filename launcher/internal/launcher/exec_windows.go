@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-// hideWindow keeps helper processes (cmdkey, certutil, powershell) from
+// hideWindow keeps helper processes (certutil, powershell) from
 // flashing a console window. Windows-only concept; a no-op elsewhere.
 func hideWindow(command *exec.Cmd) {
 	if command == nil {

@@ -48,11 +48,13 @@ func RunSSHSession(item payload.LaunchPayload) error {
 
 	address := net.JoinHostPort(host, port)
 	clientConfig := &ssh.ClientConfig{
-		User:            username,
-		Auth:            buildSSHAuthMethods(secret),
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         15 * time.Second,
+		User:    username,
+		Auth:    buildSSHAuthMethods(secret),
+		Timeout: 15 * time.Second,
 	}
+	// The server must show the key remembered for it before the password is
+	// offered; see ssh_hostkeys.go.
+	applySSHHostKeyCheck(clientConfig, address)
 
 	client, err := ssh.Dial("tcp", address, clientConfig)
 	if err != nil {

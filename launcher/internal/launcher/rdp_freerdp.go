@@ -39,7 +39,7 @@ func buildFreeRDPArgs(item payload.LaunchPayload, host string, port string, gate
 	if gatewayHost != "" {
 		// FreeRDP reuses the connection credentials for the gateway hop when no
 		// separate gateway user/password are given — same behavior the Windows
-		// flow arranges via cmdkey (promptcredentialonce). The spelling of the
+		// flow arranges in Credential Manager (promptcredentialonce). The spelling of the
 		// option depends on the client build, see freeRDPGatewayArg.
 		args = append(args, freeRDPGatewayArg(gatewayHost))
 	}

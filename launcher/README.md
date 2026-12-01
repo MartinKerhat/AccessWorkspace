@@ -13,13 +13,14 @@ Shared behavior on every platform:
 - redeems tickets only at a workspace it knows, over https (plain http only for a workspace on the same computer). The first workspace it resolves a launch from is remembered in `workspace.json` in its data folder; a different workspace is used only after the user answers Yes to a one-time question (on Linux the question needs `zenity` or `kdialog`). On Windows the workspace names the download after itself (`…@workspace.example.com.exe`), and the installer records that workspace as known when a workspace answers at that address, so the workspace the launcher was installed from is never asked about
 - checks host, port, user, domain and gateway before using them: no line breaks or control characters, and nothing a command line would read as an option or a command
 - answers on the bridge only under its loopback name, so a web page cannot reach it through a domain pointed at `127.0.0.1`
+- remembers the key of each SSH server the first time its own SSH client connects there (the sessions with a stored password) and requires the same key afterwards. A changed key stops the connection before the password is sent and asks in the session window whether to trust the new key; typing `yes` replaces the remembered one. The keys are kept in `ssh_known_hosts` in the launcher's data folder, in the OpenSSH format. Sessions without a stored password run the system `ssh` client, which keeps its own `~/.ssh/known_hosts`
 - opens web targets through the platform browser, http and https addresses only
 - self-installs when the executable is run without launch arguments, registers the `access-workspace://` handler, and arranges autostart of the bridge
 - takes launches through the `access-workspace://` handler as well as the bridge. Safari (any WebKit browser) blocks a page's requests to `http://127.0.0.1`, so the web app uses the handler there: the browser asks for permission on every connect, the web app cannot check the launcher's presence, version or capabilities first, and failures are reported only by the launcher's own dialog. An outdated launcher is refused when it redeems the ticket and says which version is required.
 
 Windows specifics:
 
-- starts native RDP through `mstsc.exe`, with temporary credential handoff via `cmdkey.exe`
+- starts native RDP through `mstsc.exe`, with a temporary credential handoff through Windows Credential Manager: the entries are written with the credential API (the password never appears on a command line) and removed when the remote desktop window closes, or after ten minutes if the session lasts longer. A launcher started by an `access-workspace://` link stays in the background until then
 - maintains stable per-connection `.rdp` profiles under `%LOCALAPPDATA%\AccessWorkspaceLauncher\profiles\rdp`, signed with `rdpsign.exe`, and installs the workspace-managed RDP signing certificate chain when needed
 - starts launcher-managed SSH password sessions in a visible console; falls back to the native SSH client when no stored password is present
 

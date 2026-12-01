@@ -319,15 +319,6 @@ func buildRDPStoredCredentialTargets(host string, port string) []string {
 	return targets
 }
 
-func clearRDPCredentialsLater(targets []string) {
-	time.Sleep(10 * time.Minute)
-	for _, target := range targets {
-		command := exec.Command("cmdkey.exe", "/delete:"+target)
-		hideWindow(command)
-		_ = command.Run()
-	}
-}
-
 func buildRDPArgs(host string, port string, metadata map[string]interface{}) []string {
 	args := []string{fmt.Sprintf("/v:%s:%s", host, port)}
 	if payload.MetadataBool(metadata, "connectionAdminSession") {
