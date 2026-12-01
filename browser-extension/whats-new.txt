@@ -1,1 +1,1 @@
-The credential and save cards shown on web pages are now isolated from the page's own styles, so they look the same on every site.
+Security update: the extension now stays with the workspace you connected it to, and the cards it shows on web pages can no longer be read or operated by the page itself.

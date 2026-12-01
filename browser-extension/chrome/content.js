@@ -1,10 +1,14 @@
 (function contentScript() {
   const PANEL_ID = "access-workspace-fill-panel";
-  const PANEL_STYLE_ID = "access-workspace-fill-panel-style";
+  const PANEL_HOST_ID = "access-workspace-fill-host";
   const PANEL_MODE_FILL = "fill";
   const PANEL_MODE_SAVE = "save";
   const PANEL_MODE_GENERATE = "generate";
   let scheduled = false;
+  // The panel's host element in the page and the panel inside its closed
+  // shadow root (see ensurePanel).
+  let panelHost = null;
+  let panelElement = null;
   let savePanelDraft = null;
   let fillPanelDraft = null;
   // Sign-up generation state: the chip's own options and the last value the
@@ -85,7 +89,7 @@
   // Closes the credential pick list of the fill panel (not the panel itself).
   // Returns true when an open list was closed.
   function closeFillPickerMenu() {
-    const panel = document.getElementById(PANEL_ID);
+    const panel = currentPanel();
     if (!panel || panel.dataset.mode !== PANEL_MODE_FILL) {
       return false;
     }
@@ -390,7 +394,9 @@
     if (!preserveFillDraft) {
       fillPanelDraft = null;
     }
-    document.getElementById(PANEL_ID)?.remove();
+    panelHost?.remove();
+    panelHost = null;
+    panelElement = null;
   }
 
   // ---- generate chip (sign-up / password-change forms) ----
@@ -410,7 +416,7 @@
       removePanel();
       return;
     }
-    const existing = document.getElementById(PANEL_ID);
+    const existing = currentPanel();
     if (existing?.dataset.mode === PANEL_MODE_GENERATE && generatePanelDraft) {
       // Already shown; keep the user's current candidate and options.
       return;
@@ -614,7 +620,10 @@
       remember();
       void regenerate();
     };
-    useButton.onclick = async () => {
+    useButton.onclick = async (event) => {
+      if (!userPressed(event)) {
+        return;
+      }
       const current = passwordContext();
       const targets = current.newFields.length > 0 ? current.newFields : context.newFields.filter(visible);
       if (targets.length === 0) {
@@ -644,7 +653,10 @@
       saveRow.hidden = false;
       status.textContent = "Filled. The save card appears when you submit the form — or save it right away.";
     };
-    saveNowButton.onclick = async () => {
+    saveNowButton.onclick = async (event) => {
+      if (!userPressed(event)) {
+        return;
+      }
       saveNowButton.disabled = true;
       try {
         const usernameField = loginFieldForPassword(generatedPasswordField() || passwordContext().newFields[0] || null, true);
@@ -816,7 +828,10 @@
     status.textContent = passwordField
       ? "Username and password will be filled where the page allows it."
       : "This page looks like the first login step, so the extension will fill only the username/email.";
-    action.onclick = async () => {
+    action.onclick = async (event) => {
+      if (!userPressed(event)) {
+        return;
+      }
       action.disabled = true;
       status.textContent = passwordField ? "Filling credential..." : "Filling username...";
       try {
@@ -864,29 +879,70 @@
     };
   }
 
-  function ensurePanel() {
-    ensurePanelStyle();
-    let panel = document.getElementById(PANEL_ID);
-    if (panel) {
-      return panel;
-    }
-    panel = document.createElement("div");
-    panel.id = PANEL_ID;
-    document.body.appendChild(panel);
-    return panel;
+  // The panel is built inside a closed shadow root. It shows things the page
+  // must not get at — names of matching credentials, a password waiting to be
+  // saved — and its buttons fill and save credentials. In the page's own DOM
+  // any script on the page could read those, rewrite the fields and press the
+  // buttons; behind a closed shadow root the page sees one empty element.
+  // (panelHost and panelElement are declared at the top of this script.)
+  function currentPanel() {
+    return panelHost && panelHost.isConnected ? panelElement : null;
   }
 
-  function ensurePanelStyle() {
-    if (document.getElementById(PANEL_STYLE_ID)) {
+  function ensurePanel() {
+    const existing = currentPanel();
+    if (existing) {
+      return existing;
+    }
+    panelHost?.remove();
+    panelHost = document.createElement("div");
+    panelHost.id = PANEL_HOST_ID;
+    // The host itself still sits in the page; keep the page's rules off it.
+    panelHost.style.setProperty("all", "initial", "important");
+    const root = panelHost.attachShadow({ mode: "closed" });
+    panelElement = document.createElement("div");
+    panelElement.id = PANEL_ID;
+    panelElement.addEventListener("pointerdown", closePickerOnPressOutsideIt, true);
+    // Typing in the panel's fields must stay in the panel. Outside the shadow
+    // root a key press looks like one on the host element, not on a text
+    // field, so a page's keyboard shortcuts ("/" for search, single letters)
+    // would fire while the user types a name or a user name.
+    for (const type of ["keydown", "keyup", "keypress"]) {
+      panelElement.addEventListener(type, (event) => event.stopPropagation());
+    }
+    root.append(buildPanelStyle(), panelElement);
+    document.body.appendChild(panelHost);
+    return panelElement;
+  }
+
+  // A press inside the panel but outside the credential pick list closes the
+  // list. Presses elsewhere on the page are handled by the document listener,
+  // which sees a press inside the panel only as a press on its host.
+  function closePickerOnPressOutsideIt(event) {
+    const panel = currentPanel();
+    if (!panel || panel.dataset.mode !== PANEL_MODE_FILL) {
       return;
     }
+    const picker = panel.querySelector(".aw-fill-picker");
+    if (picker instanceof HTMLElement && event.target instanceof Node && picker.contains(event.target)) {
+      return;
+    }
+    closeFillPickerMenu();
+  }
+
+  // Buttons that fill or save a credential act only on a press the user made.
+  // A click a script produced (element.click(), dispatchEvent) is not trusted.
+  function userPressed(event) {
+    return !event || event.isTrusted !== false;
+  }
+
+  function buildPanelStyle() {
     const style = document.createElement("style");
-    style.id = PANEL_STYLE_ID;
     style.textContent = `
-      /* The panel lives in the page's DOM, so the page's own rules (a global
-         "button { width: 100%; margin-top: 22px }" is common on login pages)
-         would restyle it. Revert everything to browser defaults first; the
-         rules below are more specific and win over this reset. */
+      /* Inherited properties (font, colour, direction) still flow in from the
+         page through the host element, and the rules below were written
+         against browser defaults. Revert everything to those defaults first;
+         the rules below are more specific and win over this reset. */
       #${PANEL_ID},
       #${PANEL_ID} * {
         all: revert;
@@ -1170,7 +1226,7 @@
         display: none !important;
       }
     `;
-    document.head.appendChild(style);
+    return style;
   }
 
   async function injectSavePanel(candidate) {
@@ -1334,7 +1390,10 @@
 
     close.onclick = () => void dismiss();
     cancel.onclick = () => void dismiss();
-    submit.onclick = async () => {
+    submit.onclick = async (event) => {
+      if (!userPressed(event)) {
+        return;
+      }
       submit.disabled = true;
       status.textContent = isUpdate ? "Updating stored password..." : "Saving credential...";
       try {
@@ -1425,7 +1484,7 @@
           removePanel();
           return;
         }
-        if (document.getElementById(PANEL_ID)?.dataset.mode === PANEL_MODE_SAVE) {
+        if (currentPanel()?.dataset.mode === PANEL_MODE_SAVE) {
           return;
         }
         generatePanelDraft = null;
@@ -1444,7 +1503,7 @@
       // A form asking for a NEW password gets the generate chip, never the
       // login fill suggestions.
       if (generateDismissedKey === currentPageKey()) {
-        if (document.getElementById(PANEL_ID)?.dataset.mode === PANEL_MODE_GENERATE) {
+        if (currentPanel()?.dataset.mode === PANEL_MODE_GENERATE) {
           removePanel();
         }
         return;
@@ -1452,7 +1511,7 @@
       await injectGeneratePanel(context);
       return;
     }
-    if (document.getElementById(PANEL_ID)?.dataset.mode === PANEL_MODE_GENERATE) {
+    if (currentPanel()?.dataset.mode === PANEL_MODE_GENERATE) {
       generatePanelDraft = null;
       removePanel();
     }
@@ -1465,10 +1524,10 @@
         type: "portal-matches",
         url: window.location.href
       });
-      if (document.getElementById(PANEL_ID)?.dataset.mode === PANEL_MODE_FILL && fillPanelDraft?.selectedResourceId) {
+      if (currentPanel()?.dataset.mode === PANEL_MODE_FILL && fillPanelDraft?.selectedResourceId) {
         const normalizedMatches = Array.isArray(matches) ? matches : [];
         const selectedStillExists = normalizedMatches.some((match) => match.resourceId === fillPanelDraft.selectedResourceId);
-        const currentSelectedResourceId = document.getElementById(PANEL_ID)?.dataset.selectedResourceId;
+        const currentSelectedResourceId = currentPanel()?.dataset.selectedResourceId;
         if (selectedStillExists && currentSelectedResourceId === fillPanelDraft.selectedResourceId) {
           return;
         }
@@ -1545,12 +1604,9 @@
     }).catch(() => null);
   }, true);
   document.addEventListener("pointerdown", (event) => {
-    const panel = document.getElementById(PANEL_ID);
-    if (!panel || panel.dataset.mode !== PANEL_MODE_FILL) {
-      return;
-    }
-    const picker = panel.querySelector(".aw-fill-picker");
-    if (picker instanceof HTMLElement && event.target instanceof Node && picker.contains(event.target)) {
+    // A press inside the panel shows up here as a press on its host; the
+    // panel's own listener (closePickerOnPressOutsideIt) decides about it.
+    if (panelHost && event.target === panelHost) {
       return;
     }
     closeFillPickerMenu();
@@ -1559,7 +1615,7 @@
     if (event.key !== "Escape") {
       return;
     }
-    const panel = document.getElementById(PANEL_ID);
+    const panel = currentPanel();
     if (!panel || panel.dataset.mode !== PANEL_MODE_FILL) {
       return;
     }

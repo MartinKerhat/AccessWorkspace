@@ -117,3 +117,36 @@ func TestClearSessionCookie(t *testing.T) {
 		t.Fatalf("expected MaxAge<0 clearing cookie, got %+v", cookies)
 	}
 }
+
+func TestConnectPageAllowed(t *testing.T) {
+	s := newCookieTestServer() // frontend: https://workspace.example.com
+
+	allowed := []string{
+		"https://workspace.example.com",
+		"https://Workspace.Example.com/",
+		"", // an extension older than 0.3.2 does not name the page
+	}
+	for _, origin := range allowed {
+		if !s.connectPageAllowed(origin) {
+			t.Errorf("connectPageAllowed(%q) = false, want true", origin)
+		}
+	}
+
+	refused := []string{
+		"https://attacker.example",
+		"http://workspace.example.com",
+		"https://workspace.example.com.attacker.example",
+		"https://workspace.example.com:8443",
+		"null",
+	}
+	for _, origin := range refused {
+		if s.connectPageAllowed(origin) {
+			t.Errorf("connectPageAllowed(%q) = true, want false", origin)
+		}
+	}
+
+	// Without a configured frontend origin there is nothing to compare with.
+	if !(&Server{}).connectPageAllowed("https://anything.example") {
+		t.Error("a deployment without FRONTEND_URL must keep accepting connects")
+	}
+}

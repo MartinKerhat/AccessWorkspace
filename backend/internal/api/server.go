@@ -606,6 +606,10 @@ type browserExtensionPortalFillInput struct {
 type browserExtensionConnectExchangeInput struct {
 	Token          string `json:"token"`
 	InstallationID string `json:"installationId"`
+	// WebAppOrigin is the origin of the page that asked the extension to
+	// connect, as the browser reported it to the extension. Extensions older
+	// than 0.3.2 do not send it.
+	WebAppOrigin string `json:"webAppOrigin"`
 }
 
 // requestSessionToken returns the caller's raw session token (cookie first,

@@ -42,12 +42,24 @@ The extension sends nothing to the extension's authors, to any analytics
 service, or to any other third party. There is no telemetry, no tracking,
 and no advertising.
 
+Once connected, the extension stays with that workspace: a connect request
+is accepted only from the workspace page it was connected from, and for the
+same workspace address. No other web page can point it somewhere else. To
+move it to a different workspace, choose **Disconnect** in the extension's
+popup first. The workspace, for its part, accepts a connect only from its own
+page.
+
 ## What the extension reads on pages
 
 To detect login forms and fill approved credentials, a content script runs
 on pages you visit. It inspects form fields locally in the page; page
 content is not transmitted anywhere except as described above (the page
 address for credential matching).
+
+The cards the extension shows on a page (credential suggestion, save prompt,
+generated password) are isolated from that page: its scripts cannot read
+what a card shows, change its fields, or press its buttons, and the session
+token never leaves the extension's background script.
 
 ## Credentials
 

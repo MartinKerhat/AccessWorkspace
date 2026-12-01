@@ -79,7 +79,13 @@ arguments) are derived by the platform adapter, never sent by the backend.
 
 ### Browser extension
 
-- connects through a one-time exchange token and holds its own session
+- connects through a one-time exchange token and holds its own session; once
+  connected it accepts a new connect only from the same workspace page and for
+  the same workspace address (another workspace needs Disconnect in the popup
+  first), and the backend accepts a connect only from its own page
+- shows its cards on a page inside a closed shadow root, so the page's scripts
+  can neither read nor operate them; fill and save act only on a press the
+  user made
 - requests approved portal credentials from backend flows
 - stays silent on the workspace's own pages — the app marks its HTML with a
   `<meta name="access-workspace-app">` tag and the extension also remembers

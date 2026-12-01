@@ -3,6 +3,15 @@ const PENDING_SAVE_KEY = "pendingPortalCredential";
 const INSTALLATION_ID_KEY = "installationId";
 const CREDENTIAL_SAVE_PROMPTS_ENABLED_KEY = "credentialSavePromptsEnabled";
 
+// The session token and a login waiting to be saved live in storage.local.
+// Content scripts run inside web pages and have no use for either, so where
+// the browser allows it the storage is closed to them.
+try {
+  void chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })?.catch?.(() => null);
+} catch {
+  // Not supported in this browser; content scripts never read storage anyway.
+}
+
 async function getConfig() {
   const stored = await chrome.storage.local.get([
     "workspaceBaseUrl",
@@ -321,12 +330,69 @@ async function getInstallationId() {
   return next;
 }
 
-async function connectWorkspace(workspaceBaseUrl, connectToken, webAppOrigin) {
-  const installationId = await getInstallationId();
-  if (webAppOrigin) {
-    await chrome.storage.local.set({ webAppOrigin: String(webAppOrigin).trim() });
+// A workspace is served over https; plain http is accepted only for one on
+// this computer (local development).
+function isWorkspaceUrl(baseUrl) {
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol === "https:") {
+      return true;
+    }
+    return parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+// The origin of the page whose content script sent a message, as the browser
+// reports it. A web page cannot influence this value.
+function senderOrigin(sender) {
+  const reported = String(sender?.origin || "").trim();
+  if (reported && reported !== "null") {
+    return reported;
+  }
+  try {
+    return new URL(String(sender?.url || "")).origin;
+  } catch {
+    return "";
+  }
+}
+
+// The connect request reaches the content script as a window message, which
+// any page can post. So it is honoured only when it changes nothing about
+// where the extension belongs: an extension that is connected (or was, until
+// its session ended) accepts a new connect only from the same workspace page
+// and for the same workspace address. Moving to another workspace takes an
+// explicit Disconnect in the extension's own popup first. An extension that
+// has no workspace on record accepts the first one, as it always did.
+async function connectWorkspace(workspaceBaseUrl, connectToken, sender, contentScriptOrigin) {
+  if (typeof sender?.frameId === "number" && sender.frameId !== 0) {
+    throw new Error("The extension can only be connected from the workspace page itself, not from an embedded frame.");
+  }
+  // The browser's own report of the page comes first; the content script's
+  // (its window.location.origin) only stands in where a browser reports none.
+  const pageOrigin = senderOrigin(sender) || String(contentScriptOrigin || "").trim();
+  if (!pageOrigin) {
+    throw new Error("The extension could not tell which page asked it to connect.");
   }
   const normalizedBaseUrl = normalizeBaseUrl(workspaceBaseUrl);
+  if (!isWorkspaceUrl(normalizedBaseUrl)) {
+    throw new Error("The extension only connects to a workspace over https.");
+  }
+
+  const stored = await chrome.storage.local.get(["workspaceBaseUrl", "webAppOrigin", "sessionToken"]);
+  const boundOrigin = String(stored.webAppOrigin || "").trim();
+  const boundBaseUrl = stored.workspaceBaseUrl ? normalizeBaseUrl(stored.workspaceBaseUrl) : "";
+  const hasSession = String(stored.sessionToken || "").trim() !== "";
+  // Versions before the page origin was remembered left only the address.
+  const bound = boundOrigin !== "" || (hasSession && boundBaseUrl !== "");
+  if (bound && ((boundOrigin !== "" && boundOrigin !== pageOrigin) || boundBaseUrl !== normalizedBaseUrl)) {
+    throw new Error(
+      `This extension belongs to the workspace at ${boundBaseUrl}. To connect it to another workspace, open the extension from the browser toolbar and choose Disconnect first.`
+    );
+  }
+
+  const installationId = await getInstallationId();
   const response = await fetch(`${normalizedBaseUrl}/api/auth/browser-extension-connect-exchange`, {
     method: "POST",
     headers: {
@@ -334,7 +400,9 @@ async function connectWorkspace(workspaceBaseUrl, connectToken, webAppOrigin) {
     },
     body: JSON.stringify({
       token: String(connectToken || "").trim(),
-      installationId
+      installationId,
+      // The workspace refuses a connect that did not start on its own page.
+      webAppOrigin: pageOrigin
     })
   });
   const payload = await response.json().catch(() => null);
@@ -342,6 +410,8 @@ async function connectWorkspace(workspaceBaseUrl, connectToken, webAppOrigin) {
     throw new Error(payload?.error || `Connection failed with status ${response.status}`);
   }
   await saveConfig(normalizedBaseUrl, String(payload?.token || ""));
+  // Remembered only now that the workspace accepted the connect.
+  await chrome.storage.local.set({ webAppOrigin: pageOrigin });
   return {
     workspaceBaseUrl: normalizedBaseUrl,
     user: payload?.user,
@@ -358,7 +428,32 @@ async function disconnectWorkspace() {
     workspaceBaseUrl: config.workspaceBaseUrl,
     sessionToken: ""
   });
+  // Disconnect is the user's own "this extension no longer belongs to that
+  // workspace": the next connect may come from any workspace. The address
+  // stays so the popup keeps showing where the extension was connected.
+  await chrome.storage.local.remove("webAppOrigin");
   return { disconnected: true };
+}
+
+// The page a content script runs in, for matching and filling. The origin is
+// always the one the browser reports for the sender. The path may come from
+// the message (it is the page's own current address, which a single-page app
+// changes without a navigation), but only while it stays on that origin. A
+// browser that reports no sender address leaves the message's as the only one.
+function pageUrlFor(sender, claimedUrl) {
+  const claimed = String(claimedUrl || "").trim();
+  const reported = String(sender?.url || "").trim();
+  if (!reported) {
+    return claimed;
+  }
+  try {
+    if (new URL(claimed).origin === new URL(reported).origin) {
+      return claimed;
+    }
+  } catch {
+    // fall through to the reported address
+  }
+  return reported;
 }
 
 const SUGGESTION_DISMISS_TTL_MS = 15 * 60 * 1000;
@@ -704,10 +799,18 @@ async function requestJSON(path, options = {}) {
 
 async function handleMessage(message, sender) {
   switch (message?.type) {
-    case "get-config":
-      return getConfig();
-    case "save-config":
-      return saveConfig(message.workspaceBaseUrl, message.sessionToken);
+    case "get-config": {
+      // What the popup and the content scripts need to know. The session
+      // token stays in the background script: a content script runs inside a
+      // web page, and nothing outside this file ever uses the token.
+      const config = await getConfig();
+      return {
+        workspaceBaseUrl: config.workspaceBaseUrl,
+        webAppOrigin: config.webAppOrigin,
+        connected: config.sessionToken !== "",
+        credentialSavePromptsEnabled: config.credentialSavePromptsEnabled
+      };
+    }
     case "set-credential-save-prompts-enabled":
       return setCredentialSavePromptsEnabled(message.enabled);
     case "check-auth": {
@@ -738,33 +841,39 @@ async function handleMessage(message, sender) {
       }
     }
     case "connect-workspace":
-      return connectWorkspace(message.workspaceBaseUrl, message.connectToken, message.webAppOrigin);
+      return connectWorkspace(message.workspaceBaseUrl, message.connectToken, sender, message.webAppOrigin);
     case "generate-password":
       return generateForPage({ kind: message.kind, overrides: message.overrides });
     case "remember-generator-preference":
       return rememberGeneratorPreference(message.part, message.settings);
     case "disconnect-workspace":
       return disconnectWorkspace();
+    // The page address used below is the sender's (see pageUrlFor), cut down
+    // to scheme, host and path: that is all the workspace matches on, so query
+    // strings and fragments never leave the browser.
     case "portal-matches": {
-      if (await isPortalSuggestionDismissed(sender?.tab?.id, message.url)) {
+      const pageUrl = pageUrlFor(sender, message.url);
+      if (await isPortalSuggestionDismissed(sender?.tab?.id, pageUrl)) {
         return [];
       }
-      return listPortalMatches(message.url);
+      return listPortalMatches(normalizePortalUrl(pageUrl));
     }
     case "dismiss-portal-suggestions":
-      return dismissPortalSuggestions(sender?.tab?.id, message.url);
+      return dismissPortalSuggestions(sender?.tab?.id, pageUrlFor(sender, message.url));
     case "portal-fill":
       return requestJSON("/browser-extension/portal-fill", {
         method: "POST",
         body: {
           resourceId: message.resourceId,
-          url: message.url
+          url: normalizePortalUrl(pageUrlFor(sender, message.url))
         }
       });
     case "report-save-candidate":
-      return storePendingSaveCandidate(message.candidate);
+      return storePendingSaveCandidate(
+        message.candidate ? { ...message.candidate, url: pageUrlFor(sender, message.candidate.url) } : message.candidate
+      );
     case "get-pending-save":
-      return getPendingSaveCandidate(message.url);
+      return getPendingSaveCandidate(pageUrlFor(sender, message.url));
     case "lift-pending-save-deferral":
       return liftPendingSaveDeferral();
     case "clear-pending-save":
@@ -777,6 +886,10 @@ async function handleMessage(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Only this extension's own popup and content scripts are answered.
+  if (sender?.id && sender.id !== chrome.runtime.id) {
+    return false;
+  }
   handleMessage(message, sender)
     .then((result) => sendResponse({ ok: true, result }))
     .catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));

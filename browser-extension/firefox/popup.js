@@ -25,7 +25,7 @@ async function loadConfig() {
   try {
     const config = await sendMessage({ type: "get-config" });
     urlOutput.textContent = config.workspaceBaseUrl || "Not connected";
-    connectionState.textContent = config.sessionToken ? "Connected session stored" : "Waiting for connection";
+    connectionState.textContent = config.connected ? "Connected session stored" : "Waiting for connection";
     savePromptsInput.checked = config.credentialSavePromptsEnabled === true;
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "Loading extension settings failed.";
