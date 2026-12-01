@@ -40,6 +40,10 @@ const (
 	EventKeyVaultSecretCreated      EventType = "keyvault_secret_created"
 	EventKeyVaultSecretValueSet     EventType = "keyvault_secret_value_set"
 	EventKeyVaultSecretStateUpdated EventType = "keyvault_secret_state_updated"
+	// Administration: workspace settings were saved (sign-in, Key Vault
+	// sources, email, RDP signing). Metadata names the settings that were
+	// sent, never their values.
+	EventAdminConfigUpdated EventType = "admin_config_updated"
 )
 
 type Event struct {

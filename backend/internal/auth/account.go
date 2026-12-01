@@ -100,9 +100,18 @@ func (s *Service) ChangeOwnPassword(ctx context.Context, user User, currentToken
 	if len(newPassword) < 8 {
 		return 0, fmt.Errorf("%w: new password must be at least 8 characters", ErrInvalidInput)
 	}
+	// A signed-in session can try current passwords here without ever
+	// touching the sign-in page, so the tries are counted here too.
+	if s.repo.sessionGuessLocked(ctx, lockoutScopePassword, user.ID) {
+		return 0, ErrLockedOut
+	}
 	if err := s.repo.verifyPassword(ctx, user.ID, currentPassword); err != nil {
+		if errors.Is(err, ErrUnauthenticated) {
+			s.repo.recordSessionGuess(ctx, lockoutScopePassword, user.ID)
+		}
 		return 0, err
 	}
+	s.repo.clearSessionGuesses(ctx, lockoutScopePassword, user.ID)
 
 	// Prefer the session-carried vault key; fall back to unlocking with the
 	// (just verified) current password.
@@ -283,13 +292,18 @@ func (s *Service) SetupVaultWithPasskey(ctx context.Context, user User, token, c
 // UnlockVaultWithPasskey opens the vault with a credential's PRF output and
 // attaches the key to the current session.
 func (s *Service) UnlockVaultWithPasskey(ctx context.Context, user User, token, credentialID, prfSecret string) error {
+	if s.repo.sessionGuessLocked(ctx, lockoutScopeVault, user.ID) {
+		return ErrLockedOut
+	}
 	privateKey, err := s.repo.UnlockVaultWithPasskey(ctx, user.ID, credentialID, prfSecret)
 	if err != nil {
 		return err
 	}
 	if len(privateKey) == 0 {
+		s.repo.recordSessionGuess(ctx, lockoutScopeVault, user.ID)
 		return ErrUnauthenticated
 	}
+	s.repo.clearSessionGuesses(ctx, lockoutScopeVault, user.ID)
 	return s.repo.attachVaultKeyToCurrentSession(ctx, token, privateKey)
 }
 
@@ -336,14 +350,23 @@ func (s *Service) SetupVault(ctx context.Context, user User, token, passphrase s
 
 // UnlockVault opens the vault with a passphrase (or login password) and
 // attaches the key to the current session. Wrong secret → ErrUnauthenticated.
+//
+// The vault key is the one thing a stolen session does not carry, so whoever
+// holds a session and not the passphrase can only guess it here. Ten wrong
+// tries in a row lock unlocking for this user for lockoutDuration.
 func (s *Service) UnlockVault(ctx context.Context, user User, token, secret string) error {
+	if s.repo.sessionGuessLocked(ctx, lockoutScopeVault, user.ID) {
+		return ErrLockedOut
+	}
 	privateKey, err := s.repo.UnlockVaultWithSecret(ctx, user.ID, secret)
 	if err != nil {
 		return err
 	}
 	if len(privateKey) == 0 {
+		s.repo.recordSessionGuess(ctx, lockoutScopeVault, user.ID)
 		return ErrUnauthenticated
 	}
+	s.repo.clearSessionGuesses(ctx, lockoutScopeVault, user.ID)
 	return s.repo.attachVaultKeyToCurrentSession(ctx, token, privateKey)
 }
 

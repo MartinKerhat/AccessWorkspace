@@ -41,6 +41,9 @@ func TestLoginLockoutEndToEnd(t *testing.T) {
 	`, hash); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `delete from auth_failures where user_id = 'lock-user'`); err != nil {
+		t.Fatalf("reset failures: %v", err)
+	}
 
 	// Wrong password up to the threshold returns ErrUnauthenticated.
 	for i := 0; i < maxFailedLogins; i++ {
@@ -56,7 +59,7 @@ func TestLoginLockoutEndToEnd(t *testing.T) {
 
 	// Simulate the cooldown elapsing; the correct password then works and
 	// clears the counter.
-	if _, err := pool.Exec(ctx, `update app_users set locked_until = now() - interval '1 minute' where id = 'lock-user'`); err != nil {
+	if _, err := pool.Exec(ctx, `update auth_failures set locked_until = now() - interval '1 minute' where user_id = 'lock-user'`); err != nil {
 		t.Fatalf("expire lock: %v", err)
 	}
 	if _, err := repo.Authenticate(ctx, "lock-user", "correct-horse-battery"); err != nil {

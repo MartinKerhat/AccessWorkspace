@@ -81,7 +81,20 @@ owner can unlock the private key.
   opened and deleted with it; expired rows are purged after seven days. Web
   sessions last 24 hours and extension sessions 30 days by default; both are
   configurable (see [configuration](configuration.md)).
-- Login and vault-unlock endpoints have account lockout and per-IP rate limiting.
+- Guessing is limited in layers. Sign-in, invite acceptance and vault unlock
+  are throttled per client address. Eight wrong passwords in a row lock one
+  account **for the address they came from**, for 15 minutes at first and
+  longer with each repeat (up to a day); the owner signing in from elsewhere
+  is not affected, so a stranger cannot lock someone out by guessing. A much
+  higher number of failures across all addresses locks the account for
+  everyone for 15 minutes. Ten wrong vault passphrases, or ten wrong current
+  passwords on a password change, lock that action for the user for 15
+  minutes. A success clears the count. A sign-in attempt for a name that has
+  no account takes as long as one with a wrong password.
+- Microsoft sign-in uses the authorization-code flow with PKCE, a state value
+  and a nonce, each bound to the browser that started the sign-in.
+- Changes in Administration are audited: workspace settings (which settings,
+  never their values), users, local groups, invite and reset links.
 - The frontend ships CSP, HSTS, and related security headers; the API sets
   equivalent headers on its responses.
 - Authentication, vault, unlock-method changes, and session revocations are

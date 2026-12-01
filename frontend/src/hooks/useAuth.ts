@@ -28,6 +28,8 @@ function loginMessageFromQuery(): string | undefined {
         return "The configured Microsoft authority URL is invalid.";
       case "invalid_microsoft_state":
         return "Microsoft sign-in could not be completed because the callback state was invalid.";
+      case "invalid_microsoft_nonce":
+        return "Microsoft sign-in could not be completed because the answer did not belong to this sign-in attempt. Try again.";
       case "missing_microsoft_code":
         return "Microsoft sign-in returned without an authorization code.";
       case "microsoft_token_exchange_failed":

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/MartinKerhat/AccessWorkspace/backend/internal/audit"
@@ -39,6 +40,20 @@ func (s *Server) handleUpdateAdminConfig(w http.ResponseWriter, r *http.Request,
 		writeError(w, err)
 		return
 	}
+	// These settings decide who can sign in and which vaults are read, so a
+	// change is recorded: who, when, and which settings were sent. Values are
+	// left out — several of them are secrets.
+	fields := make([]string, 0, len(input))
+	for name := range input {
+		fields = append(fields, name)
+	}
+	sort.Strings(fields)
+	_ = s.audit.Log(r.Context(), audit.LogParams{
+		EventType: audit.EventAdminConfigUpdated,
+		UserID:    user.ID,
+		UserName:  user.Name,
+		Metadata:  map[string]any{"fields": fields},
+	})
 	writeJSON(w, http.StatusOK, config)
 }
 
@@ -52,6 +67,12 @@ func (s *Server) handleGenerateRDPSigningTestCertificate(w http.ResponseWriter, 
 		writeError(w, err)
 		return
 	}
+	_ = s.audit.Log(r.Context(), audit.LogParams{
+		EventType: audit.EventAdminConfigUpdated,
+		UserID:    user.ID,
+		UserName:  user.Name,
+		Metadata:  map[string]any{"action": "rdp_signing_test_certificate_generated"},
+	})
 	writeJSON(w, http.StatusOK, view)
 }
 
@@ -109,6 +130,16 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request, user a
 		writeError(w, err)
 		return
 	}
+	_ = s.audit.Log(r.Context(), audit.LogParams{
+		EventType: audit.EventUserAccessUpdated,
+		UserID:    user.ID,
+		UserName:  user.Name,
+		Metadata: map[string]any{
+			"action":       "user_created",
+			"targetUserId": item.ID,
+			"byInvite":     input.Invite,
+		},
+	})
 	if input.Invite {
 		invite, err := s.localGroups.IssueUserInvite(r.Context(), user, item.ID, "invite")
 		if err != nil {
@@ -299,6 +330,7 @@ func (s *Server) handleCreateLocalGroup(w http.ResponseWriter, r *http.Request, 
 		writeError(w, err)
 		return
 	}
+	s.auditLocalGroupChange(r, user, "local_group_created", input.Name)
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "created"})
 }
 
@@ -326,7 +358,22 @@ func (s *Server) handleLocalGroupRoutes(w http.ResponseWriter, r *http.Request, 
 		writeError(w, err)
 		return
 	}
+	s.auditLocalGroupChange(r, user, "local_group_updated", name)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+// auditLocalGroupChange records that a local group — and with it the rights of
+// everyone in it — was created or changed, and by whom.
+func (s *Server) auditLocalGroupChange(r *http.Request, user auth.User, action string, group string) {
+	_ = s.audit.Log(r.Context(), audit.LogParams{
+		EventType: audit.EventUserAccessUpdated,
+		UserID:    user.ID,
+		UserName:  user.Name,
+		Metadata: map[string]any{
+			"action": action,
+			"group":  strings.TrimSpace(group),
+		},
+	})
 }
 
 func previewUserFromAccess(item auth.UserAccessDetail) auth.User {

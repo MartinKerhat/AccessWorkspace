@@ -3,6 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -46,9 +49,71 @@ type microsoftIDTokenClaims struct {
 	Email             string   `json:"email"`
 	PreferredUsername string   `json:"preferred_username"`
 	Groups            []string `json:"groups"`
+	Nonce             string   `json:"nonce"`
 }
 
-func exchangeMicrosoftCode(ctx context.Context, config any, code string) (microsoftTokenResponse, error) {
+// The sign-in round trip carries three short-lived cookies between "start"
+// and "callback":
+//
+//   - state: returned by Microsoft in the callback URL and compared here, so
+//     a callback that this browser did not start is refused.
+//   - PKCE verifier: its hash went to Microsoft with the sign-in request, and
+//     the verifier itself goes with the code exchange. An authorization code
+//     that leaked or was planted is useless without it.
+//   - nonce: went to Microsoft with the sign-in request and comes back inside
+//     the ID token, tying the tokens to this one sign-in attempt.
+const (
+	microsoftStateCookie    = "aw_ms_state"
+	microsoftVerifierCookie = "aw_ms_verifier"
+	microsoftNonceCookie    = "aw_ms_nonce"
+	microsoftCookieMaxAge   = 600
+)
+
+// setMicrosoftFlowCookie sets (or, with an empty value, clears) one of them.
+// Secure like the session cookie: browsers treat http://localhost as
+// trustworthy, so local development still works.
+func setMicrosoftFlowCookie(w http.ResponseWriter, name string, value string) {
+	maxAge := microsoftCookieMaxAge
+	if value == "" {
+		maxAge = -1
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   maxAge,
+	})
+}
+
+// newPKCEVerifier returns a fresh code verifier (43 URL-safe characters from
+// 32 random bytes) and its S256 challenge.
+func newPKCEVerifier() (verifier string, challenge string, err error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	verifier = base64.RawURLEncoding.EncodeToString(raw)
+	sum := sha256.Sum256([]byte(verifier))
+	return verifier, base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+// checkMicrosoftNonce compares the nonce inside the ID token with the one this
+// browser was given when the sign-in started.
+func checkMicrosoftNonce(idToken string, expected string) error {
+	claims, err := parseMicrosoftIDToken(idToken)
+	if err != nil {
+		return fmt.Errorf("read id token: %w", err)
+	}
+	if claims.Nonce == "" || subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(expected)) != 1 {
+		return errors.New("the id token does not carry this sign-in's nonce")
+	}
+	return nil
+}
+
+func exchangeMicrosoftCode(ctx context.Context, config any, code string, codeVerifier string) (microsoftTokenResponse, error) {
 	endpoint := fmt.Sprintf("%s/%s/oauth2/v2.0/token",
 		strings.TrimRight(adminString(config, "Authority", "entraAuthority"), "/"),
 		adminString(config, "TenantID", "entraTenantId"),
@@ -61,6 +126,9 @@ func exchangeMicrosoftCode(ctx context.Context, config any, code string) (micros
 	form.Set("code", code)
 	form.Set("redirect_uri", adminString(config, "RedirectURI", "entraRedirectUri"))
 	form.Set("scope", microsoftScopes(config))
+	if codeVerifier != "" {
+		form.Set("code_verifier", codeVerifier)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -283,18 +351,24 @@ func (s *Server) handleMicrosoftStart(w http.ResponseWriter, r *http.Request) {
 	query.Set("response_type", "code")
 	query.Set("redirect_uri", redirectURI)
 	query.Set("response_mode", "query")
+	verifier, challenge, err := newPKCEVerifier()
+	if err != nil {
+		log.Printf("microsoft auth start: could not create a PKCE verifier: %v", err)
+		http.Redirect(w, r, s.frontendURL+"?authError=config_load_failed", http.StatusFound)
+		return
+	}
+	nonce := uuid.NewString()
+
 	query.Set("scope", microsoftScopes(configAny))
 	query.Set("state", state)
+	query.Set("nonce", nonce)
+	query.Set("code_challenge", challenge)
+	query.Set("code_challenge_method", "S256")
 	authURL.RawQuery = query.Encode()
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "aw_ms_state",
-		Value:    state,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   600,
-	})
+	setMicrosoftFlowCookie(w, microsoftStateCookie, state)
+	setMicrosoftFlowCookie(w, microsoftVerifierCookie, verifier)
+	setMicrosoftFlowCookie(w, microsoftNonceCookie, nonce)
 
 	log.Printf("microsoft auth start: redirecting to authorize endpoint tenant=%s redirect_uri=%s group_source=%s",
 		tenantID, redirectURI, adminString(configAny, "GroupSource", "entraGroupSource"))
@@ -311,7 +385,20 @@ func (s *Server) handleMicrosoftCallback(w http.ResponseWriter, r *http.Request)
 
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
-	stateCookie, err := r.Cookie("aw_ms_state")
+	// A sign-in that started before this version was deployed has a state
+	// cookie but neither of the other two. It is let through as it was
+	// started: Microsoft got no challenge for it, so it expects no verifier.
+	verifier, nonce := "", ""
+	if cookie, cookieErr := r.Cookie(microsoftVerifierCookie); cookieErr == nil {
+		verifier = cookie.Value
+	}
+	if cookie, cookieErr := r.Cookie(microsoftNonceCookie); cookieErr == nil {
+		nonce = cookie.Value
+	}
+	setMicrosoftFlowCookie(w, microsoftVerifierCookie, "")
+	setMicrosoftFlowCookie(w, microsoftNonceCookie, "")
+
+	stateCookie, err := r.Cookie(microsoftStateCookie)
 	if err != nil || stateCookie.Value == "" || stateCookie.Value != state {
 		log.Printf("microsoft auth callback: invalid state cookie_present=%t state_match=%t err=%v",
 			err == nil && stateCookie != nil,
@@ -321,14 +408,7 @@ func (s *Server) handleMicrosoftCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "aw_ms_state",
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	setMicrosoftFlowCookie(w, microsoftStateCookie, "")
 
 	if code == "" {
 		log.Printf("microsoft auth callback: missing authorization code")
@@ -343,11 +423,18 @@ func (s *Server) handleMicrosoftCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	tokens, err := exchangeMicrosoftCode(r.Context(), configAny, code)
+	tokens, err := exchangeMicrosoftCode(r.Context(), configAny, code, verifier)
 	if err != nil {
 		log.Printf("microsoft auth callback: token exchange failed: %v", err)
 		http.Redirect(w, r, s.frontendURL+"?authError=microsoft_token_exchange_failed", http.StatusFound)
 		return
+	}
+	if nonce != "" {
+		if err := checkMicrosoftNonce(tokens.IDToken, nonce); err != nil {
+			log.Printf("microsoft auth callback: nonce check failed: %v", err)
+			http.Redirect(w, r, s.frontendURL+"?authError=invalid_microsoft_nonce", http.StatusFound)
+			return
+		}
 	}
 
 	user, err := resolveMicrosoftUser(r.Context(), configAny, tokens, s.adminGroup)

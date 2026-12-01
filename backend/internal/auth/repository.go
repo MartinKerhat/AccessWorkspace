@@ -38,8 +38,10 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 }
 
 // Login lockout: after maxFailedLogins consecutive bad passwords for an
-// account, further attempts are refused for lockoutDuration regardless of
-// source IP (the counter is persisted, so the lock holds across replicas).
+// account from one client address, further attempts from that address are
+// refused for lockoutDuration (growing with repeated locks). The counters
+// are persisted, so a lock holds across replicas. The account-wide limit and
+// the rest of the scheme are described in lockout.go.
 const (
 	maxFailedLogins = 8
 	lockoutDuration = 15 * time.Minute
@@ -114,7 +116,11 @@ func (r *Repository) authenticate(ctx context.Context, login, password string) (
 	c := candidates[0]
 	user := c.user
 	user.HasLocalPassword = true
+	clientIP := sessionClientFrom(ctx).IP
 	if c.lockedUntil != nil && c.lockedUntil.After(time.Now()) {
+		return User{}, "", ErrLockedOut
+	}
+	if r.failureLocked(ctx, lockoutScopeLogin, user.ID, clientIP) {
 		return User{}, "", ErrLockedOut
 	}
 	if c.blocked {
@@ -123,15 +129,18 @@ func (r *Repository) authenticate(ctx context.Context, login, password string) (
 
 	matched, ok := matchPassword(c.passwordHash, password)
 	if !ok {
-		r.recordFailedLogin(ctx, user.ID, c.failedAttempts+1)
+		r.recordFailure(ctx, lockoutScopeLogin, user.ID, clientIP, maxFailedLogins, lockoutDuration, maxLockoutDuration)
+		r.recordFailedLogin(ctx, user.ID)
 		return User{}, "", ErrUnauthenticated
 	}
-	// Successful password: clear any accumulated failure state.
+	// Successful password: clear any accumulated failure state — the
+	// account-wide count, and this address's own.
 	if c.failedAttempts != 0 || c.lockedUntil != nil {
 		_, _ = r.db.Exec(ctx, `
 			update app_users set failed_login_attempts = 0, locked_until = null where id = $1
 		`, user.ID)
 	}
+	r.clearFailures(ctx, lockoutScopeLogin, user.ID, clientIP)
 	return user, matched, nil
 }
 
@@ -172,16 +181,31 @@ func matchPassword(hash, password string) (string, bool) {
 // recordFailedLogin increments the failure counter and locks the account once
 // it crosses the threshold. Best-effort: a logging/DB hiccup must not turn a
 // bad password into a different error for the caller.
-func (r *Repository) recordFailedLogin(ctx context.Context, userID string, attempts int) {
-	if attempts >= maxFailedLogins {
-		_, _ = r.db.Exec(ctx, `
-			update app_users
-			set failed_login_attempts = $2, locked_until = now() + ($3 * interval '1 second')
-			where id = $1
-		`, userID, attempts, int(lockoutDuration.Seconds()))
-		return
-	}
-	_, _ = r.db.Exec(ctx, `update app_users set failed_login_attempts = $2 where id = $1`, userID, attempts)
+//
+// The count is advanced inside one statement (parallel guesses used to read
+// the same old count and each write it back plus one), and it starts again
+// from one once a lock has run out. Before, the count stayed at the limit
+// after a cooldown, so a single further wrong password — the owner's own
+// typo, or one request from anyone who knew the user name — locked the
+// account again for the full period.
+func (r *Repository) recordFailedLogin(ctx context.Context, userID string) {
+	// The right-hand sides read the row as it was before this statement, and
+	// a concurrent statement on the same row waits and then sees this one's
+	// result.
+	_, _ = r.db.Exec(ctx, `
+		update app_users
+		set failed_login_attempts = case
+				when locked_until is not null and locked_until <= now() then 1
+				else failed_login_attempts + 1
+			end,
+		    locked_until = case
+				when (case when locked_until is not null and locked_until <= now() then 1
+				           else failed_login_attempts + 1 end) >= $2
+				then now() + ($3 * interval '1 second')
+				else null
+			end
+		where id = $1
+	`, userID, maxAccountFailedLogins, int(lockoutDuration.Seconds()))
 }
 
 func (r *Repository) CreateSession(ctx context.Context, userID string, ttl time.Duration) (string, error) {
