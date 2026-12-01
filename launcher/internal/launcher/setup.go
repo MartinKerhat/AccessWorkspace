@@ -40,6 +40,10 @@ func SyncAgentPrerequisites() error {
 }
 
 func installRDPPublisherTrustPackage(thumbprint string, leafCertBase64 string, rootCertBase64 string) error {
+	thumbprint = strings.ToUpper(strings.TrimSpace(thumbprint))
+	if !validThumbprint(thumbprint) {
+		return errNotAThumbprint
+	}
 	if configured, _, err := trustedRDPPublisherThumbprintPresentAtPath(`HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services`, thumbprint); err == nil && configured {
 		return nil
 	}

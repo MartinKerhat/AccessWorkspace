@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -133,9 +134,46 @@ func (s *Server) handleArtifactDownload(w http.ResponseWriter, r *http.Request) 
 	if info != nil && info.Size > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	downloadName := name
+	if category == artifacts.CategoryLauncherWindows.Key {
+		downloadName = launcherDownloadName(name, requestedHost(r))
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", downloadName))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, body)
+}
+
+// workspaceHostPattern is a DNS name or IPv4 address with an optional port.
+var workspaceHostPattern = regexp.MustCompile(`^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::([0-9]{1,5}))?$`)
+
+// launcherDownloadName adds the workspace's address to the file name of the
+// Windows launcher download: "…-v0.7.5.exe" becomes
+// "…-v0.7.5@workspace.example.com.exe" (a port follows as "_8443", because a
+// colon cannot be part of a Windows file name). The installer reads its own
+// name and records that workspace as one it works for, so the user is not
+// asked about the workspace they installed the launcher from. The name is a
+// convenience, not a credential: whoever hands someone an installer could
+// name it anything.
+func launcherDownloadName(name string, host string) string {
+	const extension = ".exe"
+	match := workspaceHostPattern.FindStringSubmatch(strings.ToLower(strings.TrimSpace(host)))
+	if match == nil || len(name) <= len(extension) || !strings.EqualFold(name[len(name)-len(extension):], extension) {
+		return name
+	}
+	suffix := "@" + match[1]
+	if match[2] != "" {
+		suffix += "_" + match[2]
+	}
+	return name[:len(name)-len(extension)] + suffix + name[len(name)-len(extension):]
+}
+
+// requestedHost is the host name the browser asked for: the first
+// X-Forwarded-Host entry when a proxy in front rewrote Host, else Host.
+func requestedHost(r *http.Request) string {
+	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); forwarded != "" {
+		return strings.TrimSpace(strings.Split(forwarded, ",")[0])
+	}
+	return r.Host
 }
 
 func (s *Server) handleRDPSigningPublic(w http.ResponseWriter, r *http.Request) {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -340,6 +341,11 @@ func InstallMachineRDPPublisherTrustFromFile(path string) error {
 	if strings.TrimSpace(pkg.Thumbprint) == "" || strings.TrimSpace(pkg.LeafCertBase64) == "" || strings.TrimSpace(pkg.RootCertBase64) == "" {
 		return fmt.Errorf("machine trust package is incomplete")
 	}
+	// This step runs elevated and puts the thumbprint into a PowerShell
+	// command; the package file it reads lives in a user-writable folder.
+	if !machineTrustThumbprintPattern.MatchString(strings.TrimSpace(pkg.Thumbprint)) {
+		return fmt.Errorf("machine trust package carries a thumbprint that is not a certificate thumbprint")
+	}
 	leafThumbprint, err := certificateThumbprintFromBase64(pkg.LeafCertBase64)
 	if err != nil {
 		return err
@@ -394,8 +400,15 @@ func addCertificateToMachineStore(store string, path string) error {
 	return nil
 }
 
+// machineTrustThumbprintPattern is a certificate thumbprint: 40 (SHA-1) or 64
+// (SHA-256) hex digits.
+var machineTrustThumbprintPattern = regexp.MustCompile(`^[0-9A-Fa-f]{40}$|^[0-9A-Fa-f]{64}$`)
+
 func addTrustedRDPPublisherThumbprintMachine(thumbprint string) error {
 	thumbprint = strings.ToUpper(strings.TrimSpace(thumbprint))
+	if !machineTrustThumbprintPattern.MatchString(thumbprint) {
+		return fmt.Errorf("add trusted rdp publisher thumbprint (machine): not a certificate thumbprint")
+	}
 	command := exec.Command(
 		"powershell.exe",
 		"-NoProfile",

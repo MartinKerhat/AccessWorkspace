@@ -7,9 +7,11 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +42,17 @@ func ShowLaunchFailure(err error) {
 func workspaceHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: 15 * time.Second,
+		// A workspace answers for itself. Following a redirect to another
+		// host would let that other host supply the launch.
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			if len(via) > 0 && originFromURL(request.URL.String()) != originFromURL(via[0].URL.String()) {
+				return fmt.Errorf("the workspace redirected to another address (%s), which the launcher does not follow", request.URL.Host)
+			}
+			if len(via) >= 5 {
+				return fmt.Errorf("the workspace redirected too many times")
+			}
+			return nil
+		},
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 6 * time.Second}).DialContext,
@@ -50,13 +63,17 @@ func workspaceHTTPClient() *http.Client {
 }
 
 func Run(item payload.LaunchPayload) error {
-	Logf("launch requested: resource=%s type=%s target=%s method=%s", item.ResourceID, item.ResourceType, item.Target, item.Method)
+	Logf("launch requested: resource=%q type=%q target=%q method=%q", item.ResourceID, item.ResourceType, item.Target, item.Method)
 	resolved, err := resolveLaunchPayload(item)
 	if err != nil {
 		Logf("launch failed while resolving ticket: %v", err)
 		return err
 	}
 	item = resolved
+	if err := validateLaunchFields(item); err != nil {
+		Logf("launch refused: resource=%q type=%q: %v", item.ResourceID, item.ResourceType, err)
+		return err
+	}
 
 	switch item.ResourceType {
 	case "ssh":
@@ -69,33 +86,49 @@ func Run(item payload.LaunchPayload) error {
 		err = fmt.Errorf("unsupported resource type %q", item.ResourceType)
 	}
 	if err != nil {
-		Logf("launch failed: resource=%s type=%s target=%s: %v", item.ResourceID, item.ResourceType, item.Target, err)
+		Logf("launch failed: resource=%q type=%q target=%q: %v", item.ResourceID, item.ResourceType, item.Target, err)
 	} else {
-		Logf("launch dispatched: resource=%s type=%s target=%s", item.ResourceID, item.ResourceType, item.Target)
+		Logf("launch dispatched: resource=%q type=%q target=%q", item.ResourceID, item.ResourceType, item.Target)
 	}
 	return err
 }
 
+// resolveLaunchPayload trades the one-time ticket for the real launch payload.
+// What arrives from the browser is never run as it is: the bridge and the
+// access-workspace:// handler are reachable from any web page, so the only
+// payload the launcher acts on is the one a workspace it knows hands out for a
+// ticket that workspace issued.
 func resolveLaunchPayload(item payload.LaunchPayload) (payload.LaunchPayload, error) {
 	ticket := payload.MetadataString(item.Metadata, "launcherTicket")
 	resolveURL := payload.MetadataString(item.Metadata, "launcherResolveUrl")
 	if ticket == "" || resolveURL == "" {
-		return item, nil
+		return payload.LaunchPayload{}, fmt.Errorf("this launch request carries no one-time ticket from an Access Workspace, so the launcher refused it — start the connection with Connect in the workspace")
+	}
+	origin, err := workspaceOriginForResolveURL(resolveURL)
+	if err != nil {
+		return payload.LaunchPayload{}, err
+	}
+	if err := allowWorkspaceOrigin(origin); err != nil {
+		return payload.LaunchPayload{}, err
 	}
 
 	client := workspaceHTTPClient()
 	request, err := http.NewRequest(http.MethodGet, resolveURL, nil)
 	if err != nil {
-		return payload.LaunchPayload{}, fmt.Errorf("build launcher ticket request: %w", err)
+		return payload.LaunchPayload{}, fmt.Errorf("the launch request names a workspace address that is not a URL")
 	}
 	request.Header.Set("X-Access-Workspace-Launcher-Version", launcherinfo.Version)
 	started := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
-		Logf("resolve launcher ticket failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
+		// The request URL holds the ticket, and Go puts the URL into the error
+		// text. Keep only the cause, so the ticket reaches neither the log nor
+		// the page that asked.
+		cause := withoutRequestURL(err)
+		Logf("resolve launcher ticket at %s failed after %s: %v", request.URL.Host, time.Since(started).Round(time.Millisecond), cause)
 		return payload.LaunchPayload{}, fmt.Errorf(
 			"resolve launcher ticket: %w — this machine could not get an answer from %s. The browser reaching the workspace does not guarantee the launcher can: check VPN connectivity and proxy settings (the launcher uses the http_proxy/https_proxy environment variables, which may differ from the browser's proxy configuration)",
-			err, request.URL.Host)
+			cause, request.URL.Host)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusPreconditionFailed {
@@ -132,6 +165,16 @@ func resolveLaunchPayload(item payload.LaunchPayload) (payload.LaunchPayload, er
 	// (RDP publisher trust) can be fetched from it, without any hardcoded URL.
 	rememberWorkspaceBaseURL(resolveURL)
 	return resolved, nil
+}
+
+// withoutRequestURL unwraps the *url.Error the HTTP client returns, leaving the
+// underlying cause (dial failure, TLS error, timeout) without the URL.
+func withoutRequestURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		return urlErr.Err
+	}
+	return err
 }
 
 func runSSH(item payload.LaunchPayload) error {
@@ -227,6 +270,12 @@ func openURL(target string) error {
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return fmt.Errorf("web payload is missing target url")
+	}
+	// The system "open" commands start whatever the argument names: a web
+	// page, but also a local file or any registered protocol handler.
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("the launcher only opens http and https addresses")
 	}
 
 	var command *exec.Cmd
@@ -508,6 +557,9 @@ func signRDPProfile(metadata map[string]interface{}, profilePath string) error {
 	if thumbprint == "" {
 		return fmt.Errorf("rdp signing is enabled but the signing thumbprint is missing")
 	}
+	if !validThumbprint(thumbprint) {
+		return errNotAThumbprint
+	}
 
 	command := exec.Command("rdpsign.exe", "/sha256", thumbprint, profilePath)
 	hideWindow(command)
@@ -690,7 +742,15 @@ func addCertificateToCurrentUserStore(store string, path string) error {
 	return nil
 }
 
+// errNotAThumbprint guards the PowerShell snippets below: the thumbprint is
+// placed inside a quoted string of the command, so anything but hex digits is
+// refused before it gets there.
+var errNotAThumbprint = errors.New("the RDP signing thumbprint is not a certificate thumbprint")
+
 func certificateStoreContains(store string, thumbprint string) (bool, error) {
+	if !validThumbprint(thumbprint) {
+		return false, errNotAThumbprint
+	}
 	command := exec.Command(
 		"powershell.exe",
 		"-NoProfile",
@@ -711,6 +771,9 @@ func addTrustedRDPPublisherThumbprint(thumbprint string) error {
 	thumbprint = strings.ToUpper(strings.TrimSpace(thumbprint))
 	if thumbprint == "" {
 		return nil
+	}
+	if !validThumbprint(thumbprint) {
+		return errNotAThumbprint
 	}
 
 	command := exec.Command(
@@ -747,6 +810,9 @@ func addTrustedRDPPublisherThumbprint(thumbprint string) error {
 }
 
 func trustedRDPPublisherThumbprintPresentAtPath(registryPath string, thumbprint string) (bool, string, error) {
+	if !validThumbprint(thumbprint) {
+		return false, "", errNotAThumbprint
+	}
 	command := exec.Command(
 		"powershell.exe",
 		"-NoProfile",

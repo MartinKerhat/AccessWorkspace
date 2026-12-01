@@ -90,6 +90,11 @@ func main() {
 			install.ShowInstallFailure(err)
 			exitWithError(err)
 		}
+		// A workspace names the Windows download after itself; the freshly
+		// installed launcher then works for that workspace without asking.
+		if downloaded, err := os.Executable(); err == nil {
+			launcher.RememberInstallSource(downloaded)
+		}
 		install.ShowInstallSuccess(installedPath)
 		return
 	}
@@ -234,7 +239,27 @@ func runBackgroundServer() error {
 		writeLauncherJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
-	return (&http.Server{Handler: mux}).Serve(listener)
+	return (&http.Server{Handler: loopbackHostOnly(mux)}).Serve(listener)
+}
+
+// loopbackHostOnly refuses requests that reached the bridge under another
+// host name. A page on the internet can point its own domain at 127.0.0.1
+// (DNS rebinding) and then talk to the bridge as if it were that page's
+// server; such a request names the page's domain in Host, never the loopback
+// address the web app uses.
+func loopbackHostOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if name, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = name
+		}
+		ip := net.ParseIP(host)
+		if !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+			writeLauncherJSON(w, http.StatusForbidden, map[string]string{"error": "the launcher bridge only answers on its loopback address"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeLauncherCORS(w http.ResponseWriter) {

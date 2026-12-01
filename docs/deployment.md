@@ -78,6 +78,14 @@ sign-in and emailed links break in ways that never appear locally:
 - the Entra redirect URI (Administration, or `ENTRA_REDIRECT_URI`) — sent
   verbatim, with no scheme rewriting
 
+The proxy should also pass the host name the browser asked for, as `Host` or
+`X-Forwarded-Host` (most ingress controllers do). The Windows launcher download
+is named after it — `…-v0.7.5@workspace.example.com.exe` — and the installer
+records that workspace as one it works for, so users are not asked about the
+workspace they installed the launcher from. If the proxy hides the public name,
+nothing breaks: the launcher then adopts the first workspace it handles a
+connection for.
+
 ## Runtime shape
 
 - one API service

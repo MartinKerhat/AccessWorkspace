@@ -152,10 +152,23 @@ func makeSSHConsoleRaw() func() {
 	}
 }
 
+// startNativeSSHWindows opens a console window running the system ssh client.
+// The command line is read by cmd.exe, which treats & | < > ^ % and quotes as
+// instructions, so every part is checked first: host and port by
+// validateLaunchFields before this is reached (repeated here because this is
+// where it matters), the user name against what the console passes through
+// untouched.
 func startNativeSSHWindows(username string, host string, port string) error {
+	username = strings.TrimSpace(username)
+	if !validHostName(host) || !validPort(port) {
+		return fmt.Errorf("the connection's host or port is not valid — correct it in the workspace")
+	}
+	if !consoleSafeAccountName(username) {
+		return fmt.Errorf(`the connection's user name %q contains a character the Windows console would not pass to ssh as text (allowed besides letters and digits: . _ - @ \ $ + ~ # =) — correct it in the workspace, or store the password on the connection`, username)
+	}
 	target := host
-	if strings.TrimSpace(username) != "" {
-		target = fmt.Sprintf("%s@%s", strings.TrimSpace(username), host)
+	if username != "" {
+		target = fmt.Sprintf("%s@%s", username, host)
 	}
 
 	commandLine := fmt.Sprintf("ssh %s -p %s", target, port)
