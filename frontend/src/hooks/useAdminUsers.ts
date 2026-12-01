@@ -258,9 +258,18 @@ export function useAdminUsers({
       if (session.capabilities.canViewAudit) {
         await loadAudit();
       }
+      const destroyed = invite.personalResourcesDeleted && invite.personalResourcesDeleted > 0
+        ? ` — ${invite.personalResourcesDeleted} personal password(s) were destroyed`
+        : "";
+      if (!invite.token) {
+        // A Microsoft account has no workspace password, so there is no link
+        // to share: the reset wiped the vault and signed the user out.
+        setMessage(`Personal vault reset for ${target.name}; they were signed out everywhere${destroyed}`);
+        return invite;
+      }
       setMessage(
-        invite.personalResourcesDeleted && invite.personalResourcesDeleted > 0
-          ? `Password reset for ${target.name} — ${invite.personalResourcesDeleted} personal password(s) were destroyed`
+        destroyed
+          ? `Password reset for ${target.name}${destroyed}`
           : `Password reset for ${target.name} — share the reset link`
       );
       return invite;

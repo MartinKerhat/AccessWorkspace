@@ -223,6 +223,12 @@ func (s *AdminConfigStore) encryptSetting(ctx context.Context, key, value string
 	if !sensitiveSettingKeys[key] {
 		return value, nil
 	}
+	// A value already in the storage format would be stored as it is and
+	// decrypted when the settings load. Settings are saved from plain values
+	// only, so such a value can only be a ciphertext someone pasted in.
+	if resources.IsEncryptedForStorage(value) {
+		return "", fmt.Errorf("%w: setting %q cannot start with the storage-encryption prefix", resources.ErrInvalidInput, key)
+	}
 	encrypted, err := s.cipher.EncryptForStorage(ctx, value, resources.SecretClassAppScope)
 	if err != nil {
 		return "", fmt.Errorf("encrypt admin setting %q: %w", key, err)

@@ -8,6 +8,7 @@ import {
 } from "../launcherProtocol";
 import { mentionIdsIn } from "../mentions";
 import { ownsResource } from "../resourceMeta";
+import { isWebAddress } from "../webAddress";
 import type {
   ArchivedResourceSummary,
   ConnectionCredentialOverride,
@@ -363,7 +364,10 @@ export function useResourceActions({
         await api.launcherLocalLaunch(runtime.launchUrl, preparedPayload);
         setMessage("Connection handed off to the desktop launcher.");
       } else if (launchType === "web_portal") {
-        if (response.url) {
+        if (response.url && !isWebAddress(response.url)) {
+          setLaunch(null);
+          setMessage("This entry's address is not a web address (http or https), so it was not opened.");
+        } else if (response.url) {
           setLaunch(null);
           window.open(response.url, "_blank", "noopener,noreferrer");
           setMessage("Target opened in a new browser tab.");

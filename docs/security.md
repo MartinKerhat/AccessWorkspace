@@ -126,6 +126,18 @@ owner can unlock the private key.
   but never stores client secret values.
 - Empty `allowed_groups` and `allowed_users` means the resource is visible to
   everyone who can access that category.
+- An external reference decides which Key Vault secret is read, so who may set
+  one is limited: an administrator may reference any secret in a configured
+  vault; everyone else only a Key Vault object in the catalog that they may
+  reveal. A reference already on an object is left alone by later edits. An
+  object cannot be edited into a Key Vault or app registration object.
+- A secret value that arrives in the storage format (`enc:v1:`, `enc:v2:`) is
+  refused. Only the server puts a stored value back into an update, so a
+  ciphertext copied from the database cannot be decrypted through an object
+  of one's own.
+- Connection fields that reach a command line or an `.rdp` profile (host,
+  gateway, port, user, domain) are checked when saved and again by the
+  launcher; portal addresses must be `http` or `https`.
 - Launch actions return structured payloads rather than executing anything
   server-side; the launcher redeems a one-time ticket so secrets never travel in
   a browser URI.

@@ -536,14 +536,19 @@ export function UserAccessAdminPage({
                         : "Force a password reset"
                     }
                     onClick={() => {
+                      // A Microsoft account (no local sign-in name) has no
+                      // workspace password: the reset wipes the vault and
+                      // signs the user out, and there is no link to hand over.
                       const confirmed = window.confirm(
-                        `Reset ${selectedUser.name}'s password?\n\nThis signs them out everywhere and permanently deletes their personal saved passwords. This cannot be undone.\n\nYou will get a one-time link for them to set a new password.`
+                        selectedUser.username
+                          ? `Reset ${selectedUser.name}'s password?\n\nThis signs them out everywhere and permanently deletes their personal saved passwords. This cannot be undone.\n\nYou will get a one-time link for them to set a new password.`
+                          : `Reset ${selectedUser.name}'s personal vault?\n\nThis signs them out everywhere and permanently deletes their personal saved passwords. This cannot be undone.\n\nThey keep signing in with Microsoft and set up a new vault afterwards.`
                       );
                       if (!confirmed) {
                         return;
                       }
                       void onResetPassword(selectedUser).then((invite) => {
-                        if (invite) {
+                        if (invite && invite.token) {
                           setPendingInvite({ userName: selectedUser.name, invite });
                           setInviteCopied(false);
                         }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -104,6 +105,10 @@ func (r *Repository) authenticate(ctx context.Context, login, password string) (
 	// An exact username wins; an email only counts when it names exactly one
 	// local account (emails are not unique).
 	if len(candidates) == 0 || (!candidates[0].usernameMatch && len(candidates) > 1) {
+		// Spend the time a password check takes anyway. Answering at once for
+		// a name that has no account would tell a caller, by the clock alone,
+		// which names exist.
+		spendPasswordCheckTime(password)
 		return User{}, "", ErrUnauthenticated
 	}
 	c := candidates[0]
@@ -135,6 +140,23 @@ func (r *Repository) authenticate(ctx context.Context, login, password string) (
 // all store the trimmed password, so a pasted value with a stray trailing
 // space or newline must still sign in; the as-typed comparison keeps any
 // untrimmed hash (the bootstrap admin from env) working.
+var (
+	decoyPasswordHash     []byte
+	decoyPasswordHashOnce sync.Once
+)
+
+// spendPasswordCheckTime runs one password comparison against a hash nobody's
+// password matches, so a sign-in attempt for an unknown name takes as long as
+// one for a known name with a wrong password.
+func spendPasswordCheckTime(password string) {
+	decoyPasswordHashOnce.Do(func() {
+		decoyPasswordHash, _ = bcrypt.GenerateFromPassword([]byte("decoy-"+uuid.NewString()), bcrypt.DefaultCost)
+	})
+	if len(decoyPasswordHash) > 0 {
+		_ = bcrypt.CompareHashAndPassword(decoyPasswordHash, []byte(password))
+	}
+}
+
 func matchPassword(hash, password string) (string, bool) {
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil {
 		return password, true

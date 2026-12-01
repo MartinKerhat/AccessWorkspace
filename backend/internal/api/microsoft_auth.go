@@ -90,7 +90,10 @@ func exchangeMicrosoftCode(ctx context.Context, config any, code string) (micros
 	return payload, nil
 }
 
-func resolveMicrosoftUser(ctx context.Context, config any, tokens microsoftTokenResponse) (auth.User, error) {
+func resolveMicrosoftUser(ctx context.Context, config any, tokens microsoftTokenResponse, adminGroup string) (auth.User, error) {
+	if strings.TrimSpace(adminGroup) == "" {
+		adminGroup = defaultAdminGroup
+	}
 	profile, err := fetchMicrosoftProfile(ctx, tokens.AccessToken)
 	if err != nil {
 		return auth.User{}, err
@@ -120,7 +123,7 @@ func resolveMicrosoftUser(ctx context.Context, config any, tokens microsoftToken
 		Name:    profile.DisplayName,
 		Email:   email,
 		Groups:  groups,
-		IsAdmin: slicesContains(groups, "ops-admins"),
+		IsAdmin: slicesContains(groups, adminGroup),
 	}
 	if user.Name == "" || user.Email == "" {
 		claims, err := parseMicrosoftIDToken(tokens.IDToken)
@@ -347,7 +350,7 @@ func (s *Server) handleMicrosoftCallback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	user, err := resolveMicrosoftUser(r.Context(), configAny, tokens)
+	user, err := resolveMicrosoftUser(r.Context(), configAny, tokens, s.adminGroup)
 	if err != nil {
 		log.Printf("microsoft auth callback: user resolution failed: %v", err)
 		http.Redirect(w, r, s.frontendURL+"?authError=microsoft_user_resolution_failed", http.StatusFound)

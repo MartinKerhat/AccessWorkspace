@@ -75,7 +75,20 @@ type Dependencies struct {
 	// GeneratorPreferences is optional; without it the preference endpoints
 	// answer empty / not found.
 	GeneratorPreferences GeneratorPreferenceStore
+	// TrustedProxyHops is the number of proxies in front of the backend that
+	// append to X-Forwarded-For (see clientIP). Nil when not configured.
+	TrustedProxyHops *int
+	// AdminGroup is the Microsoft group whose members are workspace
+	// administrators. Empty means the default, "ops-admins".
+	AdminGroup string
 }
+
+// maxRequestBodyBytes caps every API request body.
+const maxRequestBodyBytes = 1 << 20
+
+// defaultAdminGroup is the Microsoft group that makes its members workspace
+// administrators unless ENTRA_ADMIN_GROUP names another one.
+const defaultAdminGroup = "ops-admins"
 
 type AdminConfigService interface {
 	Get(ctx context.Context) (any, error)
@@ -127,6 +140,7 @@ type Server struct {
 	appRegistrations AppRegistrationService
 	audit            AuditService
 	frontendURL      string
+	adminGroup       string
 	adminConfig      AdminConfigProvider
 	localGroups      LocalGroupAdminService
 	notifications    NotificationService
@@ -151,7 +165,16 @@ type ArtifactService interface {
 }
 
 func NewServer(deps Dependencies) *Server {
+	trustedProxyHops = trustedProxyHopsUnset
+	if deps.TrustedProxyHops != nil && *deps.TrustedProxyHops >= 0 {
+		trustedProxyHops = *deps.TrustedProxyHops
+	}
+	adminGroup := strings.TrimSpace(deps.AdminGroup)
+	if adminGroup == "" {
+		adminGroup = defaultAdminGroup
+	}
 	return &Server{
+		adminGroup:       adminGroup,
 		authenticator:    deps.Authenticator,
 		resources:        deps.Resources,
 		keyVault:         deps.KeyVault,
@@ -215,6 +238,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
+	}
+
+	// No request carries more than a form's worth of JSON (the largest is a
+	// Key Vault value, 25 KB). A cap keeps a client — signed in or not — from
+	// making the server read and parse an arbitrarily large body.
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	}
 
 	if r.Method == http.MethodPost && sensitiveAuthPaths[r.URL.Path] {
@@ -677,6 +707,9 @@ func (s *Server) writeCORS(w http.ResponseWriter) {
 	// document, so the CSP is fully locked down; nosniff stops content-type
 	// confusion; HSTS reinforces TLS. The SPA's own CSP lives in nginx.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// API answers carry secrets, session state and audit data; none of it
+	// belongs in a browser or proxy cache.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BrowserExtensionRuntime, ConnectionCredentialOverride, DirectoryUser, LaunchPayload, LauncherRuntime, KeyVaultSecretVersion, MentionTarget, Resource, ResourceSummary } from "../types";
 import { resourceTypeLabel, resourceTypeSummary } from "../resourceMeta";
+import { isWebAddress } from "../webAddress";
 import { MentionNotes } from "../components/MentionNotes";
 import { KeyVaultVersions } from "../components/KeyVaultVersions";
 
@@ -867,7 +868,7 @@ export function ResourceDetailPage({
                 <dd>{resource.secret.mode}</dd>
               </div>
             </dl>
-            {launch.url ? (
+            {isWebAddress(launch.url) ? (
               <div className="action-row compact-actions">
                 <a className="button secondary launch-link-button" href={launch.url} target="_blank" rel="noreferrer">
                   Open target

@@ -195,6 +195,12 @@ func (s *Server) handleAppRegistrationImport(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleAppRegistrationSync(w http.ResponseWriter, r *http.Request, user auth.User) {
+	// Checked here as well as in the service: the error branch below records
+	// a failed sync, and a refused caller must not be able to write that.
+	if !user.IsAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
 	input := appRegistrationSyncInput{}
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {

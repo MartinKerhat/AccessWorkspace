@@ -14,6 +14,9 @@ import (
 
 func main() {
 	cfg := app.ConfigFromEnv()
+	for _, warning := range cfg.Warnings() {
+		log.Printf("configuration warning: %s", warning)
+	}
 
 	application, err := app.New(cfg)
 	if err != nil {
@@ -25,6 +28,11 @@ func main() {
 		Addr:              cfg.HTTPAddr,
 		Handler:           application.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		// Request bodies are small (capped at 1 MB), so a client that takes
+		// longer than this to send one is holding a connection, not working.
+		// No write timeout: launcher and extension downloads stream through.
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 
 	go func() {

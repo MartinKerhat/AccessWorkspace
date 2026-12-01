@@ -62,17 +62,53 @@ func (l *ipRateLimiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-// clientIP extracts the caller's address, honoring a single X-Forwarded-For
-// hop (the ingress) when present. Behind a trusted proxy the left-most entry
-// is the real client; we take it best-effort for throttling purposes only.
+// trustedProxyHopsUnset means TRUSTED_PROXY_HOPS was not configured.
+const trustedProxyHopsUnset = -1
+
+// trustedProxyHops is how many proxies in front of the backend append to
+// X-Forwarded-For (TRUSTED_PROXY_HOPS). Set once when the server is built.
+var trustedProxyHops = trustedProxyHopsUnset
+
+// clientIP extracts the caller's address for throttling, session records and
+// audit entries.
+//
+// Every proxy on the way appends the address it received the request from to
+// X-Forwarded-For; whatever a client put into the header itself stays at the
+// left. With N trusted proxies the client's real address is therefore the
+// N-th entry from the right, and nothing further left can be believed:
+//
+//   - N = 0: nothing in front; the header is ignored.
+//   - N ≥ 1: the N-th entry from the right. A header with fewer entries did
+//     not come through all the proxies, so the connection's own address is
+//     used.
+//   - not configured: the left-most entry, as before. That entry is the
+//     client's own claim wherever the proxy appends instead of replacing, so
+//     per-address throttling can be dodged and recorded addresses forged
+//     until the setting is made.
 func clientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
+	remote := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		remote = host
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+	if trustedProxyHops == 0 {
+		return remote
 	}
-	return host
+	entries := []string{}
+	for _, value := range r.Header.Values("X-Forwarded-For") {
+		for _, part := range strings.Split(value, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				entries = append(entries, part)
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return remote
+	}
+	if trustedProxyHops == trustedProxyHopsUnset {
+		return entries[0]
+	}
+	if len(entries) < trustedProxyHops {
+		return remote
+	}
+	return entries[len(entries)-trustedProxyHops]
 }

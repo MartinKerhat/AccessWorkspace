@@ -186,6 +186,15 @@ func (s *Server) handleAdminUserRoutes(w http.ResponseWriter, r *http.Request, u
 			writeError(w, err)
 			return
 		}
+		_ = s.audit.Log(r.Context(), audit.LogParams{
+			EventType: audit.EventUserAccessUpdated,
+			UserID:    user.ID,
+			UserName:  user.Name,
+			Metadata: map[string]any{
+				"action":       "invite_issued",
+				"targetUserId": id,
+			},
+		})
 		writeJSON(w, http.StatusOK, invite)
 		return
 	}
@@ -204,6 +213,12 @@ func (s *Server) handleAdminUserRoutes(w http.ResponseWriter, r *http.Request, u
 		if err != nil {
 			writeError(w, err)
 			return
+		}
+		// The preview answers "what can this user open". Their personal
+		// entries are theirs alone — names and user names included — so an
+		// administrator looking at someone else's access does not get them.
+		if user.ID != id {
+			items = resources.WithoutPersonal(items)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 		return

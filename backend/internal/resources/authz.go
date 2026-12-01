@@ -16,6 +16,19 @@ func (s *Service) ExplainVisibleResources(ctx context.Context, user auth.User, f
 	return explainVisibleResourcesForUser(user, items), nil
 }
 
+// WithoutPersonal drops personal entries from an access preview. Used when the
+// preview is shown to someone other than the user it describes.
+func WithoutPersonal(items []VisibleResourceSummary) []VisibleResourceSummary {
+	out := make([]VisibleResourceSummary, 0, len(items))
+	for _, item := range items {
+		if item.Personal {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 // isPersonalPasswordOverrideOption gates what the override picker offers:
 // only the caller's personal saved passwords, never shared or web-portal
 // credentials. Existing overrides that predate this rule keep working via

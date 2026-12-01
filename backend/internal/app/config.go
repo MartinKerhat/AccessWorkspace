@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,6 +57,14 @@ type Config struct {
 	// validated in Validate; read through SessionTTL/BrowserExtensionSessionTTL.
 	SessionTTLRaw                 string
 	BrowserExtensionSessionTTLRaw string
+
+	// TrustedProxyHopsRaw is TRUSTED_PROXY_HOPS as given: empty, or the
+	// number of proxies in front of the backend. Validated in Validate; read
+	// through TrustedProxyHops.
+	TrustedProxyHopsRaw string
+	// EntraAdminGroup is the Microsoft group whose members are workspace
+	// administrators (ENTRA_ADMIN_GROUP, default "ops-admins").
+	EntraAdminGroup string
 }
 
 func ConfigFromEnv() Config {
@@ -96,7 +105,47 @@ func ConfigFromEnv() Config {
 
 		SessionTTLRaw:                 strings.TrimSpace(os.Getenv("SESSION_TTL")),
 		BrowserExtensionSessionTTLRaw: strings.TrimSpace(os.Getenv("BROWSER_EXTENSION_SESSION_TTL")),
+
+		TrustedProxyHopsRaw: strings.TrimSpace(os.Getenv("TRUSTED_PROXY_HOPS")),
+		EntraAdminGroup:     envOrDefault("ENTRA_ADMIN_GROUP", "ops-admins"),
 	}
+}
+
+// parseTrustedProxyHops reads TRUSTED_PROXY_HOPS: empty means "not
+// configured" (nil), otherwise a whole number of proxies from 0 to 10.
+func parseTrustedProxyHops(raw string) (*int, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	hops, err := strconv.Atoi(raw)
+	if err != nil || hops < 0 || hops > 10 {
+		return nil, fmt.Errorf("TRUSTED_PROXY_HOPS must be a whole number from 0 to 10 (the number of proxies in front of the backend), got %q", raw)
+	}
+	return &hops, nil
+}
+
+// TrustedProxyHops is the configured number of proxies in front of the
+// backend, or nil when TRUSTED_PROXY_HOPS is not set.
+func (c Config) TrustedProxyHops() *int {
+	hops, _ := parseTrustedProxyHops(c.TrustedProxyHopsRaw)
+	return hops
+}
+
+// Warnings lists settings that work but leave something weaker than it could
+// be. They are logged at startup and never stop it: a deployment that ran
+// before a check existed must keep running.
+func (c Config) Warnings() []string {
+	var warnings []string
+	if c.TrustedProxyHopsRaw == "" {
+		warnings = append(warnings, "TRUSTED_PROXY_HOPS is not set: the client address used for sign-in throttling, session records and audit entries is taken from the left-most X-Forwarded-For entry, which a client can supply itself. Set it to the number of proxies in front of the backend (0 when there is none).")
+	}
+	if key := c.SecretEncryptionKey; key != "" && len(key) < 32 {
+		warnings = append(warnings, fmt.Sprintf("RESOURCE_SECRET_KEY is %d characters long; use a random value of at least 32 characters.", len(key)))
+	}
+	if tenant := strings.ToLower(c.EntraTenantID); c.AuthMode == "entra" && (tenant == "common" || tenant == "organizations" || tenant == "consumers") {
+		warnings = append(warnings, fmt.Sprintf("ENTRA_TENANT_ID is %q: accounts from any Microsoft tenant can sign in. Use your own tenant ID unless that is intended.", c.EntraTenantID))
+	}
+	return warnings
 }
 
 // parseSessionTTL accepts an empty value (use the default) or a positive Go
@@ -191,6 +240,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if _, err := parseSessionTTL("BROWSER_EXTENSION_SESSION_TTL", c.BrowserExtensionSessionTTLRaw); err != nil {
+		return err
+	}
+	if _, err := parseTrustedProxyHops(c.TrustedProxyHopsRaw); err != nil {
 		return err
 	}
 

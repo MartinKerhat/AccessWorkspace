@@ -253,6 +253,8 @@ func New(cfg Config) (*App, error) {
 		Artifacts:        artifactService,
 
 		GeneratorPreferences: tools.NewPreferenceStore(pool),
+		TrustedProxyHops:     cfg.TrustedProxyHops(),
+		AdminGroup:           cfg.EntraAdminGroup,
 	})
 
 	application := &App{

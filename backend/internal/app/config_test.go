@@ -193,3 +193,47 @@ func TestValidate_EntraRequiresCredentials(t *testing.T) {
 		t.Fatalf("expected valid entra config, got: %v", err)
 	}
 }
+
+func TestTrustedProxyHopsSetting(t *testing.T) {
+	cfg := baseValidConfig()
+	if cfg.TrustedProxyHops() != nil {
+		t.Fatal("an unset TRUSTED_PROXY_HOPS must read as not configured")
+	}
+	for raw, want := range map[string]int{"0": 0, "1": 1, "3": 3} {
+		cfg.TrustedProxyHopsRaw = raw
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("TRUSTED_PROXY_HOPS=%q refused: %v", raw, err)
+		}
+		if got := cfg.TrustedProxyHops(); got == nil || *got != want {
+			t.Fatalf("TRUSTED_PROXY_HOPS=%q read as %v, want %d", raw, got, want)
+		}
+	}
+	for _, raw := range []string{"-1", "many", "1.5", "11"} {
+		cfg.TrustedProxyHopsRaw = raw
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("TRUSTED_PROXY_HOPS=%q accepted", raw)
+		}
+	}
+}
+
+func TestWarningsNeverBlockStartup(t *testing.T) {
+	cfg := baseValidConfig() // short key, no proxy setting
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("a configuration that only earns warnings must stay valid: %v", err)
+	}
+	if got := len(cfg.Warnings()); got != 2 {
+		t.Fatalf("expected warnings for the proxy setting and the short key, got %d: %v", got, cfg.Warnings())
+	}
+
+	cfg.TrustedProxyHopsRaw = "1"
+	cfg.SecretEncryptionKey = "0123456789abcdef0123456789abcdef"
+	if got := cfg.Warnings(); len(got) != 0 {
+		t.Fatalf("expected no warnings, got %v", got)
+	}
+
+	cfg.AuthMode = "entra"
+	cfg.EntraTenantID = "common"
+	if got := cfg.Warnings(); len(got) != 1 {
+		t.Fatalf("expected one warning for the shared tenant, got %v", got)
+	}
+}

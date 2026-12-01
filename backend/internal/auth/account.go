@@ -142,6 +142,22 @@ func (s *Service) IssueUserInvite(ctx context.Context, actor User, userID string
 	if err != nil {
 		return UserInvite{}, err
 	}
+	// Whoever accepts the link sets the account's password and is signed in
+	// as that user. So a link is only issued for a local account that has no
+	// password yet: one created by invite and not accepted, or one just put
+	// there by a forced reset. Issued for an account in use — a Microsoft
+	// account, or a local one with a password — it would let an administrator
+	// sign in as that person.
+	if !target.HasLocalPassword {
+		return UserInvite{}, fmt.Errorf("%w: only local accounts are set up by invite link", ErrInvalidInput)
+	}
+	pending, err := s.repo.invitePending(ctx, userID)
+	if err != nil {
+		return UserInvite{}, err
+	}
+	if !pending {
+		return UserInvite{}, fmt.Errorf("%w: this account already has a password; use a password reset instead", ErrInvalidInput)
+	}
 	token, expiresAt, err := s.repo.createUserInvite(ctx, userID, purpose, actor.ID, inviteTTL)
 	if err != nil {
 		return UserInvite{}, err
@@ -149,6 +165,22 @@ func (s *Service) IssueUserInvite(ctx context.Context, actor User, userID string
 	invite := UserInvite{Token: token, UserID: userID, Username: target.Username, Purpose: purpose, ExpiresAt: expiresAt}
 	invite.EmailSent = s.emailInvite(ctx, target, invite)
 	return invite, nil
+}
+
+// invitePending reports whether the account is waiting for its password to be
+// set through an invite or reset link.
+func (r *Repository) invitePending(ctx context.Context, userID string) (bool, error) {
+	var pending bool
+	err := r.db.QueryRow(ctx, `
+		select password_hash = $2 from app_users where id = $1
+	`, strings.TrimSpace(userID), invitePendingPasswordHash).Scan(&pending)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, ErrNotFound
+		}
+		return false, err
+	}
+	return pending, nil
 }
 
 // ResetUserPassword is the admin-forced reset: destroys the user's vault and
@@ -162,6 +194,12 @@ func (s *Service) ResetUserPassword(ctx context.Context, actor User, userID stri
 	personalDeleted, err := s.repo.destroyVaultForReset(ctx, target.ID)
 	if err != nil {
 		return UserInvite{}, err
+	}
+	if !target.HasLocalPassword {
+		// A Microsoft account has no workspace password to set, so there is
+		// no link: the reset is the vault wipe and the sign-out. The user
+		// signs in with Microsoft as before and sets up a new vault.
+		return UserInvite{UserID: target.ID, Purpose: InvitePurposeReset, PersonalResourcesDeleted: personalDeleted}, nil
 	}
 	invite, err := s.IssueUserInvite(ctx, actor, target.ID, InvitePurposeReset)
 	if err != nil {

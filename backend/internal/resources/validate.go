@@ -3,6 +3,7 @@ package resources
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/MartinKerhat/AccessWorkspace/backend/internal/auth"
 )
@@ -153,9 +154,34 @@ func validateInput(input CreateResourceInput) error {
 		if input.TargetHost == "" {
 			return fmt.Errorf("%w: connections require a target host", ErrInvalidInput)
 		}
+		// These fields end up in command lines and .rdp profiles on the
+		// machine of whoever connects. The launcher checks them again; here a
+		// bad value is refused when it is saved.
+		if !validConnectionHost(input.TargetHost) {
+			return fmt.Errorf("%w: the target host is not a host name or address (letters, digits and . - _ : [ ] @ only, not starting with a dash)", ErrInvalidInput)
+		}
+		if input.ConnectionGatewayHost != "" && !validConnectionHost(input.ConnectionGatewayHost) {
+			return fmt.Errorf("%w: the gateway is not a host name or address (letters, digits and . - _ : [ ] @ only, not starting with a dash)", ErrInvalidInput)
+		}
+		if input.TargetPort != nil && (*input.TargetPort < 1 || *input.TargetPort > 65535) {
+			return fmt.Errorf("%w: the port must be between 1 and 65535", ErrInvalidInput)
+		}
+		if !validConnectionAccountName(input.Username) {
+			return fmt.Errorf("%w: the user name must not start with a dash or contain line breaks", ErrInvalidInput)
+		}
+		if !validConnectionAccountName(input.ConnectionDomain) {
+			return fmt.Errorf("%w: the domain must not start with a dash or contain line breaks", ErrInvalidInput)
+		}
 	case TypeWebPortal:
-		if _, ok := normalizePortalURL(input.TargetURL); !ok {
+		target, ok := normalizePortalURL(input.TargetURL)
+		if !ok {
 			return fmt.Errorf("%w: password entries with portal access require a target URL", ErrInvalidInput)
+		}
+		// The address is opened in the user's browser on Launch; anything but
+		// a web address (javascript:, file:, a custom protocol handler) has
+		// no place there.
+		if target.Scheme != "http" && target.Scheme != "https" {
+			return fmt.Errorf("%w: the portal address must start with http:// or https://", ErrInvalidInput)
 		}
 	case TypeSharedSecret:
 		// Saved passwords can exist without a specific target system so they can be reused
@@ -323,4 +349,53 @@ func resourceToUpdateInput(resource Resource) UpdateResourceInput {
 		SecretMode:                    resource.Secret.Mode,
 		SecretReference:               resource.Secret.Reference,
 	}
+}
+
+// validConnectionHost accepts DNS names, IPv4 and IPv6 literals, and the
+// user@host form some stored SSH targets use: letters and digits of any
+// script plus . - _ : [ ] @, not starting with a dash. The launcher applies
+// the same rule before it uses the value.
+func validConnectionHost(value string) bool {
+	if value == "" || strings.HasPrefix(value, "-") {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			continue
+		}
+		if !strings.ContainsRune(".-_:[]@", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// validConnectionAccountName covers user and domain names: free text (Windows
+// accounts may contain spaces), but no line breaks or other control
+// characters, which would add lines to an .rdp profile, and no leading dash,
+// which a command line would read as an option.
+func validConnectionAccountName(value string) bool {
+	if strings.HasPrefix(value, "-") {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// rejectStoredFormSecret refuses a secret value that already looks like one of
+// the storage formats. The encrypt path leaves such a value untouched (that is
+// what keeps a preserved secret from being encrypted twice), so a value typed
+// by a client in that form would be stored as it is and decrypted on reveal —
+// anyone holding a ciphertext copied from the database could have the
+// application decrypt it for them. Only the server puts stored values back
+// into an update; a client never has one to send.
+func rejectStoredFormSecret(value string) error {
+	if IsEncryptedForStorage(value) {
+		return fmt.Errorf("%w: a secret cannot start with %q or %q", ErrInvalidInput, envelopePrefix, legacySecretPrefix)
+	}
+	return nil
 }

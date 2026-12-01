@@ -34,6 +34,8 @@ backend fails fast at startup if a required one is missing.
 | `FRONTEND_URL` | no | dev value | Frontend URL for CORS/redirects, and the base for emailed invite / password-reset links — set it to the real public URL in production. |
 | `ENTRA_TENANT_ID` / `ENTRA_CLIENT_ID` / `ENTRA_CLIENT_SECRET` | when `AUTH_MODE=entra` | — | Microsoft Entra app credentials. Startup fails if `AUTH_MODE=entra` and any are missing. |
 | `ENTRA_AUTHORITY` / `ENTRA_REDIRECT_URI` / `ENTRA_GROUP_SOURCE` / `ENTRA_DIRECT_RIGHTS_JSON` | no | see `.env.example` | Additional Entra settings. |
+| `ENTRA_ADMIN_GROUP` | no | `ops-admins` | Microsoft group whose members are workspace administrators. |
+| `TRUSTED_PROXY_HOPS` | no | unset | Number of proxies in front of the backend that append to `X-Forwarded-For` (`1` behind one ingress, `0` when reached directly). The client address for sign-in throttling, session records and audit entries is then the entry those proxies added. Unset keeps the left-most entry, which a client can supply itself, and logs a startup warning. |
 | `SESSION_TTL` | no | `24h` | Lifetime of a web session, as a Go duration (minimum `1m`). Startup fails on an unparseable value. |
 | `BROWSER_EXTENSION_SESSION_TTL` | no | `720h` (30 days) | Lifetime of a browser-extension session. Same format and rules. |
 | `ARTIFACTS_SOURCE` | no | `local` | Where downloadable builds (launcher, extensions) are listed from: `local` (a directory), `blob` (Azure Blob container), or `github` (this repo's releases). See [`artifacts/README.md`](../artifacts/README.md). |

@@ -117,6 +117,13 @@ func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// Accepting a link signs the user in; record it like any other sign-in.
+	_ = s.audit.Log(r.Context(), audit.LogParams{
+		EventType: audit.EventLoginSucceeded,
+		UserID:    result.User.ID,
+		UserName:  result.User.Name,
+		Metadata:  map[string]any{"ip": clientIP(r), "method": "invite_link"},
+	})
 	s.setSessionCookie(w, result.Token)
 	writeJSON(w, http.StatusOK, loginResponse(result))
 }

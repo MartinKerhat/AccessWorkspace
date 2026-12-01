@@ -3,6 +3,7 @@ package resources
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -184,9 +185,15 @@ func (s *Service) Create(ctx context.Context, user auth.User, input CreateResour
 	if !user.IsAdmin && !canCreatePassword(user, input) && !canCreateConnection(user, input) {
 		return Resource{}, ErrForbidden
 	}
+	if err := rejectStoredFormSecret(input.SecretValue); err != nil {
+		return Resource{}, err
+	}
 	input = enforceCreatorOwnership(user, input)
 	input = enforcePersonalPasswordOwnership(user, input)
 	input = normalizeInput(input)
+	if err := s.checkExternalReference(ctx, user, input, nil); err != nil {
+		return Resource{}, err
+	}
 	if err := s.prepareSecretForStorage(ctx, user, &input); err != nil {
 		return Resource{}, err
 	}
@@ -221,6 +228,11 @@ func (s *Service) Update(ctx context.Context, user auth.User, id string, input U
 	if !canUpdateResource(user, existing) {
 		return Resource{}, accessDenied(user, existing.Summary())
 	}
+	// Checked on what the client sent, before the stored secret is put back
+	// into the input for a "keep the secret" edit.
+	if err := rejectStoredFormSecret(input.SecretValue); err != nil {
+		return Resource{}, err
+	}
 	// Only admins may reassign ownership; for everyone else the stored owner
 	// always wins over whatever the request body claims.
 	if !user.IsAdmin {
@@ -241,6 +253,16 @@ func (s *Service) Update(ctx context.Context, user auth.User, id string, input U
 	input = enforcePersonalPasswordOwnership(user, input)
 	input = normalizeInput(input)
 	input = preserveManagedFields(existing, input, user)
+	// Key Vault and app registration objects mirror an external system and
+	// carry their own rights (keyvault.write, keyvault.edit). An ordinary
+	// object cannot be edited into one: that would attach those rights, and a
+	// reference of the editor's choosing, to an object outside the catalog.
+	if input.Type != existing.Type && (input.Type == TypeKeyVaultSecret || input.Type == TypeAppRegistration) {
+		return Resource{}, fmt.Errorf("%w: an object cannot be changed into a Key Vault or app registration object", ErrInvalidInput)
+	}
+	if err := s.checkExternalReference(ctx, user, input, &existing); err != nil {
+		return Resource{}, err
+	}
 	input = preserveExistingSecret(existing, input)
 	if err := s.prepareSecretForStorage(ctx, user, &input); err != nil {
 		return Resource{}, err
