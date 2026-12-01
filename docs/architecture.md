@@ -98,7 +98,11 @@ arguments) are derived by the platform adapter, never sent by the backend.
   dialog, using their remembered settings and last-chosen kind, password or
   passphrase) that is registered for saving the moment it is used
 - fills credentials on allowed websites and can save new personal logins back
-  into the workspace
+  into the workspace. A login waiting to be saved follows a redirect within
+  the same site (`login.example.com` to `app.example.com`) and no further;
+  what one site is comes from the public suffix list built into the
+  extension, so two tenants of a shared domain (`a.github.io`,
+  `b.github.io`) are different sites
 - logs sensitive fill actions to the audit trail
 
 ## Security architecture

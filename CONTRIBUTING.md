@@ -38,8 +38,8 @@ released by CI on a version bump, so a code change without one publishes
 nothing:
 
 - launcher: `Version` in `launcher/internal/launcherinfo/launcherinfo.go`
-- extension: `version` in **both** `browser-extension/chrome/manifest.json` and
-  `browser-extension/firefox/manifest.json`
+- extension: `version` in **all three** manifests,
+  `browser-extension/{chrome,firefox,safari}/manifest.json`
 
 Backend and frontend images build from every push and need no version bump.
 

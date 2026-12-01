@@ -107,6 +107,14 @@ directly:
   Safari requires: without it the extension silently never appears in
   Safari's Extensions list.
 
+The end of `background.js` holds a copy of the
+[Public Suffix List](https://publicsuffix.org/), which decides what counts as
+one website for a login waiting to be saved. Do not edit that block by hand;
+`node scripts/update-public-suffix-list.mjs` downloads the current list,
+rewrites the block in all three copies and checks the result. An old list is
+harmless (an unknown ending is treated as an ordinary one), so refreshing it
+together with an extension release now and then is enough.
+
 Then open the running workspace, choose *Browser extensions* in the account
 menu and connect; the extension stores the workspace URL it was connected
 from, so a local stack on `http://localhost:8080` works without any extra

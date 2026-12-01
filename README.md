@@ -106,3 +106,5 @@ Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for how to 
 ## License
 
 Released under the [MIT License](LICENSE). Copyright (c) 2026 Martin Kerhat.
+
+The browser extension contains a copy of the [Public Suffix List](https://publicsuffix.org/), which is data under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/); the notice is at the list, at the end of `background.js`.

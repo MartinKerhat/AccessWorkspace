@@ -1,1 +1,1 @@
-Security update: the extension now stays with the workspace you connected it to, and the cards it shows on web pages can no longer be read or operated by the page itself.
+The prompt to save a login now appears only on the website where you signed in, including its own subdomains, and no longer on an unrelated website that shares a domain ending with it.

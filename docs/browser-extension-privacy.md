@@ -19,7 +19,10 @@ The extension keeps the following in the browser's local extension storage:
 - a pending "save this login?" candidate (site address, username, password)
   for at most 10 minutes after you submit a login form — or after you accept
   a password the extension generated for a sign-up form — only so the save
-  prompt can be shown; it is discarded afterwards or when you dismiss it
+  prompt can be shown; it is discarded afterwards or when you dismiss it.
+  The prompt is shown only on the website the login was entered on (the
+  same registrable domain by the [Public Suffix List](https://publicsuffix.org/),
+  a copy of which is part of the extension; nothing is looked up online)
 - short-lived "don't suggest again on this site" dismissals (15 minutes)
 
 Nothing is stored outside the browser profile, and disconnecting the
