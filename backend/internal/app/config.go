@@ -13,10 +13,11 @@ import (
 // a key that is public knowledge.
 const legacyDevSecretKey = "access-workspace-local-dev-key"
 
-// envProduction is the only APP_ENV value that switches on runtime protection
-// (blocking destructive/dev-only flags). Any other value — CI, staging,
-// preprod, test, empty — runs without those restrictions.
-const envProduction = "production"
+// envDevelopment is the only APP_ENV value under which the demo seed and the
+// database reset may run. Both are refused everywhere else — production,
+// staging, CI, test, and an unset APP_ENV — so a deployment that forgot to
+// say what it is cannot be wiped or filled with demo accounts by a stray flag.
+const envDevelopment = "development"
 
 type Config struct {
 	AppEnv              string
@@ -227,12 +228,12 @@ func (c Config) Validate() error {
 		return fmt.Errorf("ARTIFACTS_SOURCE must be \"local\", \"blob\", or \"github\", got %q", c.ArtifactsSource)
 	}
 
-	if c.IsProduction() {
+	if !c.IsDevelopment() {
 		if c.SeedOnStart {
-			return fmt.Errorf("SEED_ON_START must be false when APP_ENV=production (demo data must not be seeded into production)")
+			return fmt.Errorf("SEED_ON_START=true needs APP_ENV=development, got APP_ENV=%q (the demo data includes accounts with a publicly known password)", c.AppEnv)
 		}
 		if c.ResetDBOnStart {
-			return fmt.Errorf("RESET_DB_ON_START must be false when APP_ENV=production (it would wipe the database)")
+			return fmt.Errorf("RESET_DB_ON_START=true needs APP_ENV=development, got APP_ENV=%q (it would wipe the database)", c.AppEnv)
 		}
 	}
 
@@ -265,11 +266,10 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// IsProduction reports whether the app is running in production. Only the exact
-// value "production" (case-insensitive) enables the protections; every other
-// value — including empty — is treated as non-production.
-func (c Config) IsProduction() bool {
-	return strings.EqualFold(strings.TrimSpace(c.AppEnv), envProduction)
+// IsDevelopment reports whether APP_ENV is "development" (case-insensitive),
+// the one value that allows the demo seed and the database reset.
+func (c Config) IsDevelopment() bool {
+	return strings.EqualFold(strings.TrimSpace(c.AppEnv), envDevelopment)
 }
 
 func envOrDefault(key, fallback string) string {

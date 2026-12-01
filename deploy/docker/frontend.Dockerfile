@@ -5,7 +5,9 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 
 WORKDIR /src
 COPY frontend/package*.json ./
-RUN npm install
+# Exactly the versions in package-lock.json; fails when the lock file and
+# package.json disagree instead of resolving something newer.
+RUN npm ci
 
 COPY frontend/ ./
 # Downloadable artifacts are no longer baked into the image; they are served

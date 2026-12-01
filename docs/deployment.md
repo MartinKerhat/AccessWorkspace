@@ -18,8 +18,8 @@ locally. Configuration comes entirely from the environment — see
 3. Point `DATABASE_URL` at your managed/external Postgres with `sslmode=require`.
    Do not run the demo Postgres container in production.
 4. Set `AUTO_MIGRATE=true` so schema migrations run on startup, and leave
-   `SEED_ON_START` / `RESET_DB_ON_START` at `false` (with `APP_ENV=production` these
-   are enforced).
+   `SEED_ON_START` / `RESET_DB_ON_START` at `false`. The app refuses to start
+   with either of them unless `APP_ENV=development`.
 5. Provide `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` so the first admin
    is created automatically on the initial deploy — no manual database access needed.
 
@@ -27,9 +27,10 @@ locally. Configuration comes entirely from the environment — see
 
 - **KEK in Key Vault.** Set `KEK_PROVIDER=azure_key_vault` with `KEK_VAULT_URL` /
   `KEK_KEY_NAME` so the key-encryption key lives in Key Vault instead of being
-  derived from `RESOURCE_SECRET_KEY`. Grant the backend's identity `wrapKey` /
-  `unwrapKey` ("Key Vault Crypto User") on that key. A dump plus the app's env
-  then decrypts nothing without live, auditable Key Vault access.
+  derived from `RESOURCE_SECRET_KEY`. Create the key as RSA 3072 or 4096 and
+  grant the backend's identity `wrapKey` / `unwrapKey` ("Key Vault Crypto
+  User") on it. A dump plus the app's env then decrypts nothing without live,
+  auditable Key Vault access.
 - **Workload identity for reads.** On AKS, give the backend a workload identity
   (federated credential) that holds the Graph and Key Vault read permissions,
   and enable the "reader uses ambient identity" toggle in Administration. The
@@ -85,6 +86,29 @@ records that workspace as one it works for, so users are not asked about the
 workspace they installed the launcher from. If the proxy hides the public name,
 nothing breaks: the launcher then adopts the first workspace it handles a
 connection for.
+
+What the proxy in front of the workspace has to do:
+
+- **Terminate TLS.** The session cookie is marked `Secure`, so sign-in works
+  only over `https://` (plain `http://` only on localhost).
+- **Add the client address to `X-Forwarded-For`**, and tell the backend how
+  many proxies do so with `TRUSTED_PROXY_HOPS` (see
+  [Configuration](configuration.md)). Sign-in throttling, lockout, session
+  records and audit entries all use that address; while it is unset, a client
+  can supply its own.
+- **Let request bodies up to 1 MB through.** The backend refuses larger ones
+  itself. Do not cap response size or duration so tightly that a launcher
+  download is cut off; with `ARTIFACTS_SOURCE=github` it streams through the
+  backend.
+
+## Containers
+
+The backend image runs as an unprivileged user (uid 65532). It only reads
+`ARTIFACTS_DIR`, so a mounted volume needs no ownership change, and it runs
+with a read-only root filesystem and all capabilities dropped (in Kubernetes:
+`runAsNonRoot: true`, `readOnlyRootFilesystem: true`,
+`capabilities.drop: ["ALL"]`). The frontend image is the stock nginx image
+listening on port 80, which starts as root.
 
 ## Runtime shape
 

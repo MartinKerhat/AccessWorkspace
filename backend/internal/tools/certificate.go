@@ -41,6 +41,7 @@ const (
 // Key algorithms.
 const (
 	KeyRSA2048 = "rsa2048"
+	KeyRSA3072 = "rsa3072"
 	KeyRSA4096 = "rsa4096"
 	KeyECP256  = "ec_p256"
 )
@@ -188,6 +189,8 @@ func generateKey(algorithm string) (crypto.Signer, error) {
 	switch strings.TrimSpace(algorithm) {
 	case KeyRSA2048:
 		return rsa.GenerateKey(rand.Reader, 2048)
+	case KeyRSA3072:
+		return rsa.GenerateKey(rand.Reader, 3072)
 	case KeyRSA4096:
 		return rsa.GenerateKey(rand.Reader, 4096)
 	case KeyECP256:

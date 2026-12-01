@@ -42,7 +42,7 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       release: ${{ steps.check.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Determine version and whether to release
         id: check
@@ -88,10 +88,12 @@ jobs:
     needs: version
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Build Chrome ZIP
         run: |
@@ -100,7 +102,7 @@ jobs:
           (cd browser-extension/chrome && zip -r "../../${zip_name}" .)
           echo "ZIP_NAME=${zip_name}" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
 
@@ -114,7 +116,7 @@ jobs:
             echo "::warning::AMO secrets not configured — skipping Firefox signing."
             exit 0
           fi
-          npx --yes web-ext@8 sign \
+          npx --yes web-ext@8.10.0 sign \
             --source-dir browser-extension/firefox \
             --channel unlisted \
             --api-key "$AMO_ISSUER" \
@@ -125,6 +127,23 @@ jobs:
           xpi_name="access-workspace-browser-extension-firefox-signed-v${VERSION}.xpi"
           mv "$signed" "$xpi_name"
           echo "XPI_NAME=${xpi_name}" >> "$GITHUB_ENV"
+
+      # Taken from the files as built (the XPI as Mozilla signed it), before
+      # they leave the runner; the provenance job at the end publishes and
+      # attests these values.
+      - name: Record checksums
+        id: sums
+        run: |
+          set -euo pipefail
+          files=("$ZIP_NAME")
+          if [ -n "${XPI_NAME:-}" ]; then
+            files+=("$XPI_NAME")
+          fi
+          {
+            echo "sums<<END_OF_SUMS"
+            sha256sum "${files[@]}"
+            echo "END_OF_SUMS"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release with artifacts
         env:
@@ -217,6 +236,8 @@ jobs:
     needs: [version, release]
     if: needs.version.outputs.release == 'true'
     runs-on: macos-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -236,7 +257,7 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.apple.outputs.ready == 'true'
 
       # The Xcode project was last saved by Xcode 27 and uses Xcode 26+ Swift
@@ -292,6 +313,18 @@ jobs:
           printf '%s\n' "$API_KEY_P8" > "$NOTARY_KEY_PATH"
           bash scripts/build-safari-extension.sh "$RUNNER_TEMP/out"
           rm "$NOTARY_KEY_PATH"
+
+      - name: Record checksum
+        id: sums
+        if: steps.apple.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          {
+            echo "sums<<END_OF_SUMS"
+            shasum -a 256 "access-workspace-browser-extension-safari-v${VERSION}.dmg"
+            echo "END_OF_SUMS"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Add the Safari build to the release
         if: steps.apple.outputs.ready == 'true'
@@ -352,3 +385,43 @@ jobs:
       - name: Remove signing keychain
         if: always() && steps.apple.outputs.ready == 'true'
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  # Publishes SHA256SUMS and a signed build provenance attestation for the
+  # files of this release. The checksums come from the build jobs, taken before
+  # the files left their runner; this job first checks that the release holds
+  # exactly those files. It runs last and on its own so that a problem here
+  # never holds back a release (a store upload cannot be repeated), and it can
+  # be re-run alone. It waits for the Safari job but does not need it: a store
+  # refusal there fails that job after its .dmg is already on the release.
+  # Verify a download with:
+  #   gh attestation verify <file> --repo <owner>/<repo>
+  provenance:
+    needs: [version, release, release-safari]
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # add SHA256SUMS to the release
+      id-token: write # sign the attestation as this workflow run
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Collect checksums and compare them with the published files
+        env:
+          SUMS: ${{ needs.release.outputs.sums }}
+          SUMS_SAFARI: ${{ needs.release-safari.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n%s\n' "$SUMS" "$SUMS_SAFARI" | sed '/^[[:space:]]*$/d' > SHA256SUMS
+          cat SHA256SUMS
+          gh release download "extension-v${VERSION}" --pattern 'access-workspace-browser-extension-*'
+          sha256sum --check --strict SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: SHA256SUMS
+
+      - name: Add SHA256SUMS to the release
+        run: gh release upload "extension-v${VERSION}" SHA256SUMS --clobber

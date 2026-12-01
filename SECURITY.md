@@ -27,8 +27,9 @@ extension, and the deployment assets here.
 Out of scope: vulnerabilities in Azure, Entra, or Azure Key Vault themselves
 (report those to Microsoft), and findings that depend on a deployment being
 misconfigured against the documented guidance — for example running with a
-shared `RESOURCE_SECRET_KEY`, exposing the database, or enabling demo seeding in
-production. Weaknesses in that documented guidance itself *are* in scope.
+shared `RESOURCE_SECRET_KEY`, exposing the database, or declaring a reachable
+deployment as `APP_ENV=development` to seed demo data. Weaknesses in that
+documented guidance itself *are* in scope.
 
 ## Known and accepted design limits
 
@@ -44,8 +45,16 @@ not vulnerabilities:
   allows reveal or copy. Reveal and copy are one permission on purpose — anyone
   who can copy a secret can read it.
 - **The launcher runs a loopback bridge** on `127.0.0.1:47654` and executes
-  native clients on the user's machine, with launches gated behind one-time
-  tickets issued by the workspace.
+  native clients on the user's machine. It starts a connection only for a
+  one-time ticket that it redeems itself, over HTTPS, at a workspace it
+  already knows.
+- **Launching or filling delivers the secret to the user's computer.** A user
+  who may launch a connection or fill a login can obtain that secret there,
+  even when reveal is withheld in the web app.
+- **Personal secrets are protected at rest and from administrators, not from
+  the running server.** Unlocking happens server-side, so whoever controls the
+  backend process could read the personal secrets of users who are unlocked
+  at that time.
 
 ## Supported versions
 

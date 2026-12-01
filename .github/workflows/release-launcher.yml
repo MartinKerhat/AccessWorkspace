@@ -39,7 +39,7 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       release: ${{ steps.check.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Determine version and whether to release
         id: check
@@ -72,15 +72,17 @@ jobs:
     needs: version
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     defaults:
       run:
         working-directory: launcher
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: launcher/go.mod
 
@@ -103,6 +105,20 @@ jobs:
             -name access-workspace-launcher \
             -out "access-workspace-launcher-linux-amd64-v${VERSION}.tar.gz"
           rm access-workspace-launcher
+
+      # Taken from the files as built, before they leave the runner; the
+      # provenance job at the end publishes and attests these values.
+      - name: Record checksums
+        id: sums
+        run: |
+          set -euo pipefail
+          {
+            echo "sums<<END_OF_SUMS"
+            sha256sum \
+              "access-workspace-launcher-windows-amd64-v${VERSION}.exe" \
+              "access-workspace-launcher-linux-amd64-v${VERSION}.tar.gz"
+            echo "END_OF_SUMS"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release with artifacts
         env:
@@ -166,6 +182,8 @@ jobs:
     needs: [version, release]
     if: needs.version.outputs.release == 'true'
     runs-on: macos-latest
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     defaults:
@@ -189,10 +207,10 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.apple.outputs.ready == 'true'
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         if: steps.apple.outputs.ready == 'true'
         with:
           go-version-file: launcher/go.mod
@@ -202,7 +220,7 @@ jobs:
       # versions, so the output is cached on that script's content.
       - name: Cache the bundled FreeRDP client
         if: steps.apple.outputs.ready == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: artifacts/launcher/mac-deps
           key: macfreerdp-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/scripts/build_freerdp_macos.sh') }}
@@ -248,6 +266,18 @@ jobs:
           bash scripts/build_macos.sh "$RUNNER_TEMP/out"
           rm "$NOTARY_KEY_PATH"
 
+      - name: Record checksum
+        id: sums
+        if: steps.apple.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          {
+            echo "sums<<END_OF_SUMS"
+            shasum -a 256 "access-workspace-launcher-macos-universal-v${VERSION}.dmg"
+            echo "END_OF_SUMS"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Add the macOS build to the release
         if: steps.apple.outputs.ready == 'true'
         env:
@@ -261,3 +291,41 @@ jobs:
       - name: Remove signing keychain
         if: always() && steps.apple.outputs.ready == 'true'
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  # Publishes SHA256SUMS and a signed build provenance attestation for the
+  # files of this release. The checksums come from the build jobs, taken before
+  # the files left their runner; this job first checks that the release holds
+  # exactly those files. It runs last and on its own so that a problem here
+  # never holds back a release, and it can be re-run alone.
+  # Verify a download with:
+  #   gh attestation verify <file> --repo <owner>/<repo>
+  provenance:
+    needs: [version, release, release-macos]
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # add SHA256SUMS to the release
+      id-token: write # sign the attestation as this workflow run
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Collect checksums and compare them with the published files
+        env:
+          SUMS: ${{ needs.release.outputs.sums }}
+          SUMS_MACOS: ${{ needs.release-macos.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n%s\n' "$SUMS" "$SUMS_MACOS" | sed '/^[[:space:]]*$/d' > SHA256SUMS
+          cat SHA256SUMS
+          gh release download "launcher-v${VERSION}" --pattern 'access-workspace-launcher-*'
+          sha256sum --check --strict SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: SHA256SUMS
+
+      - name: Add SHA256SUMS to the release
+        run: gh release upload "launcher-v${VERSION}" SHA256SUMS --clobber

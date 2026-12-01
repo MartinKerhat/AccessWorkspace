@@ -30,8 +30,8 @@ const SEPARATOR_OPTIONS: PickerOption<string>[] = [
 ];
 
 const RSA_OPTIONS: PickerOption<string>[] = [
-  { value: "2048", label: "2048 bits", description: "Common default" },
-  { value: "3072", label: "3072 bits", description: "Middle ground; rarely required" },
+  { value: "2048", label: "2048 bits", description: "Widest compatibility" },
+  { value: "3072", label: "3072 bits", description: "Recommended for new keys" },
   { value: "4096", label: "4096 bits", description: "Slower to generate" }
 ];
 
@@ -49,6 +49,7 @@ const PROFILE_OPTIONS: PickerOption<CertificateInput["profile"]>[] = [
 
 const KEY_ALGO_OPTIONS: PickerOption<CertificateInput["keyAlgorithm"]>[] = [
   { value: "rsa2048", label: "RSA 2048", description: "Widest compatibility" },
+  { value: "rsa3072", label: "RSA 3072", description: "Recommended for new RSA keys" },
   { value: "rsa4096", label: "RSA 4096", description: "Stronger and slower; larger signatures" },
   { value: "ec_p256", label: "EC P-256", description: "Small and fast; needs modern software" }
 ];
@@ -224,7 +225,7 @@ const defaultCertificateInput: CertificateInput = {
   country: "",
   email: "",
   validityDays: 365,
-  keyAlgorithm: "rsa2048",
+  keyAlgorithm: "rsa3072",
   profile: "document_signing",
   dnsNames: [],
   pfxPassword: "",
@@ -329,7 +330,7 @@ export function GeneratorPage({ busy, onMessage, allowed }: Props) {
   const [value, setValue] = useState("");
 
   // Keypairs
-  const [rsaBits, setRsaBits] = useState<2048 | 3072 | 4096>(2048);
+  const [rsaBits, setRsaBits] = useState<2048 | 3072 | 4096>(3072);
   const [ecCurve, setEcCurve] = useState<"P-256" | "P-384">("P-256");
   const [sshComment, setSshComment] = useState("");
   const [sshAvailable, setSshAvailable] = useState<boolean | null>(null);
@@ -395,7 +396,7 @@ export function GeneratorPage({ busy, onMessage, allowed }: Props) {
     });
     setCertInput((c) => ({
       ...c,
-      keyAlgorithm: (["rsa2048", "rsa4096", "ec_p256"].includes(cert.keyAlgorithm) ? cert.keyAlgorithm : c.keyAlgorithm) as CertificateInput["keyAlgorithm"],
+      keyAlgorithm: (["rsa2048", "rsa3072", "rsa4096", "ec_p256"].includes(cert.keyAlgorithm) ? cert.keyAlgorithm : c.keyAlgorithm) as CertificateInput["keyAlgorithm"],
       validityDays: clampNumber(cert.validityDays, 1, 3650),
       pfxEncoding: (cert.pfxEncoding === "legacy" ? "legacy" : "modern") as CertificateInput["pfxEncoding"],
       organization: cert.organization,

@@ -20,14 +20,14 @@ backend fails fast at startup if a required one is missing.
 | `RESOURCE_SECRET_KEY` | **yes** | — | Master key. With `KEK_PROVIDER=local` it wraps every per-secret data key; with `azure_key_vault` it is still needed to read secrets written before the switch. Generate a unique value per deployment (`openssl rand -base64 32`). Startup fails if empty or set to the legacy shared dev key. |
 | `KEK_PROVIDER` | no | `local` | Where per-secret data keys are wrapped: `local` (derived from `RESOURCE_SECRET_KEY`; works anywhere) or `azure_key_vault` (an RSA key inside Key Vault that never leaves it). Existing rows are re-wrapped automatically at startup when this changes. |
 | `KEK_VAULT_URL` | when `azure_key_vault` | — | Key Vault URL holding the KEK key, e.g. `https://myvault.vault.azure.net`. |
-| `KEK_KEY_NAME` | when `azure_key_vault` | `access-workspace-kek` | Name of the RSA key in that vault. The backend authenticates with its ambient Azure identity (workload identity on AKS, managed identity, or env credentials) and needs `wrapKey`/`unwrapKey` on the key. |
+| `KEK_KEY_NAME` | when `azure_key_vault` | `access-workspace-kek` | Name of the RSA key in that vault (create it as RSA 3072 or 4096). The backend authenticates with its ambient Azure identity (workload identity on AKS, managed identity, or env credentials) and needs `wrapKey`/`unwrapKey` on the key. |
 | `DATABASE_URL` | yes | local dev value | Postgres connection string. In production point it at your managed/external database and use `sslmode=require`. |
 | `POSTGRES_PASSWORD` | yes (compose) | — | Used by the compose Postgres container and to build `DATABASE_URL` for local dev only. |
-| `APP_ENV` | no | empty | Only the value `production` (case-insensitive) enables runtime protection: the app refuses to start if `SEED_ON_START` or `RESET_DB_ON_START` is true. Any other value runs unrestricted. |
+| `APP_ENV` | no | empty | Names the environment. Only the value `development` (case-insensitive) allows `SEED_ON_START` and `RESET_DB_ON_START`; with any other value, or none, the app refuses to start when either is true. |
 | `AUTH_MODE` | no | `dev` | `dev` or `entra` (see [Authentication modes](#authentication-modes)). |
 | `AUTO_MIGRATE` | no | `true` | Run database migrations on startup. Safe in production. |
-| `SEED_ON_START` | no | `false` | Seed demo data. Dev only — blocked when `APP_ENV=production`. |
-| `RESET_DB_ON_START` | no | `false` | Drop and recreate the schema. Dev only — blocked when `APP_ENV=production`. |
+| `SEED_ON_START` | no | `false` | Seed demo data, including accounts with a publicly known password. Needs `APP_ENV=development`. |
+| `RESET_DB_ON_START` | no | `false` | Drop and recreate the schema. Needs `APP_ENV=development`. |
 | `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` | no | — | Create the first admin on an empty database. Must be set together; password ≥ 8 chars. Idempotent. |
 | `BOOTSTRAP_ADMIN_DISPLAY_NAME` / `BOOTSTRAP_ADMIN_EMAIL` | no | — | Optional metadata for the bootstrapped admin. |
 | `HTTP_ADDR` | no | `:8080` | Backend listen address. |
@@ -82,8 +82,8 @@ Two ways to get the first user into a fresh database:
   configure everything else. It is idempotent — once any user exists it never runs
   again.
 - **Demo seed (local/dev only):** when `SEED_ON_START=true`, the backend seeds demo
-  users and sample resources. This is for local exploration and is blocked when
-  `APP_ENV=production`.
+  users and sample resources. This is for local exploration and runs only with
+  `APP_ENV=development`.
 
 Seeded demo users (only present when `SEED_ON_START=true`; password `123456`):
 

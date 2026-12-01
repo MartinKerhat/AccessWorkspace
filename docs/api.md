@@ -38,7 +38,7 @@ unlocked personal-vault key.
 
 - `POST /api/tools/certificate` — generates a self-signed X.509 certificate for
   the Generator page: subject (common name, organisation, department, country,
-  e-mail), validity, key (RSA 2048/4096 or EC P-256), profile (document
+  e-mail), validity, key (RSA 2048/3072/4096 or EC P-256), profile (document
   signing — requires the e-mail —, code signing, TLS server with SANs, client
   authentication), PFX password and PFX format (modern AES-256 or legacy
   3DES/RC2). Returns the certificate and PKCS#8 key as PEM, the PFX as base64,

@@ -22,8 +22,11 @@ is committed to the repository or baked into the container image.
   at startup when the provider changes, and back again if reverted.
 - **Secret classes.** Shared/team secrets and app-scope operational credentials
   wrap under the org KEK. Personal secrets are sealed to the owner's per-user
-  vault public key and are unreadable by the server, admins, or a database
-  operator — only the owner's unlocked session can decrypt them.
+  vault public key. Nothing that is stored opens them — not the database, a
+  backup, `RESOURCE_SECRET_KEY` or the Key Vault KEK — and no administrator
+  can; only the owner's unlocked session decrypts them. What the running
+  server handles while doing so is described under
+  [Personal vaults](#personal-vaults).
 - **What else is protected.** Sensitive Administration settings (Entra client
   secret, SMTP password, RDP signing material) are encrypted at rest with the
   same scheme. Session and browser-extension tokens are stored only as SHA-256
@@ -43,6 +46,14 @@ owner can unlock the private key.
   after sign-in, to unlock with a **passkey** — Windows Hello, Touch ID, or a
   security key (WebAuthn PRF) — or a **passphrase** fallback for devices without
   a platform authenticator.
+- **What the server handles.** Unlocking happens on the server: the password,
+  passphrase or passkey secret arrives over TLS and opens the private key in
+  memory. For the rest of the session the key is kept wrapped under the
+  session token, which the database holds only as a hash. The protection
+  therefore covers everything at rest and everyone using the app, admins
+  included. It does not cover someone who controls the running backend
+  process: they could read the personal secrets of users who are signed in
+  and unlocked at that time.
 - **Unlock methods are peers.** Any one of them opens the vault; none of them
   *is* the key. Users add, rename, and remove their own methods from vault
   settings; the last remaining method and the login-password wrap are protected
@@ -151,6 +162,19 @@ owner can unlock the private key.
 - Connection fields that reach a command line or an `.rdp` profile (host,
   gateway, port, user, domain) are checked when saved and again by the
   launcher; portal addresses must be `http` or `https`.
+- The launcher's own SSH client, used for sessions with a stored password,
+  remembers a server's key at the first connection and requires it
+  afterwards. A changed key stops the connection before the password is sent
+  and asks the user. Sessions without a stored password run the system `ssh`
+  client with its own `known_hosts`.
+- RDP servers are identified less strictly. On Linux and macOS the bundled or
+  system FreeRDP client pins the server certificate on first use. On Windows
+  the profile does not ask `mstsc` to verify the server (`authentication
+  level` 0), because most internal hosts present a self-signed certificate.
+- On Windows the RDP password reaches `mstsc` through Credential Manager. The
+  launcher writes the entries with the credential API, so the password is on
+  no command line, and removes them when the session window closes, or after
+  ten minutes when the session lasts longer.
 - Launch actions return structured payloads rather than executing anything
   server-side; the launcher redeems a one-time ticket so secrets never travel in
   a browser URI.
@@ -168,3 +192,24 @@ clipboard can read it, so splitting them bought nothing.
 Connections can opt into a readable secret because some targets refuse handed-over
 credentials outright (`fPromptForPassword`), and a connection the user cannot
 enter is worse than one whose password they can read.
+
+Launching and filling hand the secret to the user's own computer: the launcher
+receives a connection's password to start the session, and the extension
+receives a login to fill it. Withholding reveal keeps the secret off the screen
+in the web app; it does not stop someone determined from reading it on their
+machine. Treat "may launch" and "may fill" as "can obtain".
+
+## Releases and images
+
+- Launcher and extension releases carry a `SHA256SUMS` file and a signed build
+  provenance attestation, which ties each file to the workflow run and commit
+  that built it. Check a download with
+  `gh attestation verify <file> --repo MartinKerhat/AccessWorkspace`. The
+  Windows launcher downloaded through a workspace is the same file under a
+  name that includes the workspace address, so it verifies the same way.
+- The release workflows reference third-party actions by commit, not by a tag
+  that can be moved, and the frontend image installs exactly the dependency
+  versions in the lock file.
+- The backend image runs as an unprivileged user (uid 65532). The frontend
+  image is stock nginx: its master process starts as root to bind port 80 and
+  requests are served by unprivileged workers.

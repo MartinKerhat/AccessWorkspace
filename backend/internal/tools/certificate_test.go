@@ -206,3 +206,19 @@ func TestGenerateCertificateValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateCertificateRSA3072(t *testing.T) {
+	input := baseInput()
+	input.KeyAlgorithm = KeyRSA3072
+	result, err := GenerateCertificate(input)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	key, ok := parseCert(t, result.CertificatePEM).PublicKey.(*rsa.PublicKey)
+	if !ok {
+		t.Fatal("expected an RSA key")
+	}
+	if key.N.BitLen() != 3072 {
+		t.Fatalf("key is %d bits, want 3072", key.N.BitLen())
+	}
+}

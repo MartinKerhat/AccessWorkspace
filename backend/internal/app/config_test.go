@@ -64,9 +64,8 @@ func TestValidate_KEKProvider(t *testing.T) {
 	}
 }
 
-func TestValidate_NonProductionEnvsAllowSeedAndReset(t *testing.T) {
-	// Anything that is not "production" runs unrestricted.
-	for _, env := range []string{"", "development", "staging", "preprod", "ci", "test"} {
+func TestValidate_OnlyDevelopmentAllowsSeedAndReset(t *testing.T) {
+	for _, env := range []string{"development", "Development", " DEVELOPMENT "} {
 		cfg := baseValidConfig()
 		cfg.AppEnv = env
 		cfg.SeedOnStart = true
@@ -77,9 +76,10 @@ func TestValidate_NonProductionEnvsAllowSeedAndReset(t *testing.T) {
 	}
 }
 
-func TestValidate_ProductionForbidsSeedAndReset(t *testing.T) {
-	// Case-insensitive: "Production" must also trip the guard.
-	for _, env := range []string{"production", "Production", "PRODUCTION"} {
+func TestValidate_EveryOtherEnvForbidsSeedAndReset(t *testing.T) {
+	// An unset APP_ENV counts too: a deployment that never said what it is
+	// must not be seeded or wiped.
+	for _, env := range []string{"", "production", "Production", "PRODUCTION", "staging", "preprod", "ci", "test", "dev"} {
 		cfg := baseValidConfig()
 		cfg.AppEnv = env
 
@@ -96,7 +96,7 @@ func TestValidate_ProductionForbidsSeedAndReset(t *testing.T) {
 
 		cfg.ResetDBOnStart = false
 		if err := cfg.Validate(); err != nil {
-			t.Fatalf("APP_ENV=%q: expected valid production config, got: %v", env, err)
+			t.Fatalf("APP_ENV=%q: expected a valid config without the two flags, got: %v", env, err)
 		}
 	}
 }

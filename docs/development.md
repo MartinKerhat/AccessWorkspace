@@ -31,7 +31,8 @@
 The backend runs migrations automatically. For local convenience the compose file
 defaults `SEED_ON_START=true`, so demo users and sample data are available out of the
 box. Set `SEED_ON_START=false` (or `RESET_DB_ON_START=true` for a clean reset) in
-`.env` to change that.
+`.env` to change that. Both flags work only with `APP_ENV=development`, which the
+compose file and `.env.example` set.
 
 ## Run without Docker
 
@@ -43,14 +44,17 @@ box. Set `SEED_ON_START=false` (or `RESET_DB_ON_START=true` for a clean reset) i
 ```powershell
 $env:DATABASE_URL="postgres://postgres:postgres@localhost:5432/access_workspace?sslmode=disable"
 $env:RESOURCE_SECRET_KEY="a-unique-local-dev-key"
+$env:APP_ENV="development"
 $env:AUTO_MIGRATE="true"
 $env:RESET_DB_ON_START="true"
 $env:SEED_ON_START="true"
 go run ./cmd/server
 ```
 
-`RESOURCE_SECRET_KEY` is required — the server refuses to start without it. Leave
-`RESET_DB_ON_START` unset or set it to `false` to preserve local database state.
+`RESOURCE_SECRET_KEY` is required — the server refuses to start without it.
+`APP_ENV=development` is what allows the seed and reset flags; without it the
+server refuses to start when either is set. Leave `RESET_DB_ON_START` unset or
+set it to `false` to preserve local database state.
 See [Configuration](configuration.md) for the full variable list.
 
 To seed manually instead of on startup:

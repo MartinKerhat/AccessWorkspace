@@ -151,7 +151,7 @@ export type CertificateInput = {
   country: string;
   email: string;
   validityDays: number;
-  keyAlgorithm: "rsa2048" | "rsa4096" | "ec_p256";
+  keyAlgorithm: "rsa2048" | "rsa3072" | "rsa4096" | "ec_p256";
   profile: "document_signing" | "code_signing" | "tls_server" | "client_auth";
   dnsNames: string[];
   pfxPassword: string;
