@@ -105,14 +105,30 @@ func (c *SecretCipher) RegisterKEKProvider(provider KEKProvider) {
 
 // NeedsRewrap reports whether a stored v2 value's DEK is wrapped by a
 // provider other than the active one (e.g. `local` rows after the deployment
-// switched to the Key Vault KEK).
+// switched to the Key Vault KEK), or by the active provider with an older
+// version of its key (a Key Vault key that was rotated since). Personal
+// envelopes never do: their DEK is sealed to the owner's vault key.
 func (c *SecretCipher) NeedsRewrap(value string) bool {
 	trimmed := strings.TrimSpace(value)
 	if !strings.HasPrefix(trimmed, envelopePrefix) {
 		return false
 	}
 	parts := strings.SplitN(strings.TrimPrefix(trimmed, envelopePrefix), ":", 4)
-	return len(parts) == 4 && parts[1] != c.kek.ID()
+	if len(parts) != 4 || parts[0] == string(SecretClassPersonal) {
+		return false
+	}
+	if parts[1] != c.kek.ID() {
+		return true
+	}
+	checker, ok := c.kek.(keyVersionChecker)
+	if !ok {
+		return false
+	}
+	wrapped, err := base64.StdEncoding.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	return !checker.WrappedByCurrentKey(wrapped)
 }
 
 // RewrapForStorage re-wraps a v2 envelope's DEK under the active provider
@@ -123,6 +139,8 @@ func (c *SecretCipher) RewrapForStorage(ctx context.Context, value string) (stri
 	if !c.NeedsRewrap(trimmed) {
 		return trimmed, nil
 	}
+	// The provider that reads the old wrap: another one after a provider
+	// switch, the active one itself when only the key version moved on.
 	parts := strings.SplitN(strings.TrimPrefix(trimmed, envelopePrefix), ":", 4)
 	class, oldKekID := parts[0], parts[1]
 	provider, ok := c.unwrap[oldKekID]

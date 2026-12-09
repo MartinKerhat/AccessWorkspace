@@ -22,6 +22,18 @@ type KEKProvider interface {
 	UnwrapDEK(ctx context.Context, wrapped []byte) ([]byte, error)
 }
 
+// keyVersionChecker is implemented by providers whose key has versions (a
+// rotated Key Vault key). A wrap made by an older version still opens, but
+// it stays only as strong as that older key, and the older version can never
+// be disabled while rows depend on it. The startup migration therefore moves
+// such wraps to the current version, the same way it moves rows between
+// providers.
+type keyVersionChecker interface {
+	// WrappedByCurrentKey reports whether the wrap was made by the key
+	// version that wraps new DEKs. True when the provider cannot tell.
+	WrappedByCurrentKey(wrapped []byte) bool
+}
+
 const localKEKProviderID = "local"
 
 // localKEKProvider wraps DEKs with AES-256-GCM under a key derived from

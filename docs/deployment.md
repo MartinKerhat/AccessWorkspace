@@ -31,6 +31,17 @@ locally. Configuration comes entirely from the environment — see
   grant the backend's identity `wrapKey` / `unwrapKey` ("Key Vault Crypto
   User") on it. A dump plus the app's env then decrypts nothing without live,
   auditable Key Vault access.
+- **Replacing the KEK with a new version.** To rotate the key, or to move from
+  RSA 2048 to a larger size, create a new version of the same key in Key Vault
+  (same name; nothing in the workspace is reconfigured). New secrets use it at
+  once. Secrets stored earlier are moved to it at the next backend start: each
+  data key is unwrapped with the version that wrapped it and wrapped again with
+  the current one, and the secret values themselves are not touched. The log
+  says `key vault KEK: wrapping with key version …` and how many stored secrets
+  and settings were moved. Keep the old version enabled until one start has
+  completed after the new version was created; after that nothing depends on
+  it and it can be disabled. Personal secrets are not involved, their keys are
+  sealed to the owner's vault.
 - **Workload identity for reads.** On AKS, give the backend a workload identity
   (federated credential) that holds the Graph and Key Vault read permissions,
   and enable the "reader uses ambient identity" toggle in Administration. The

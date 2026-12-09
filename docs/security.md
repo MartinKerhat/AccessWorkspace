@@ -19,7 +19,10 @@ is committed to the repository or baked into the container image.
   authenticated by the deployment's ambient Azure identity. In that mode a
   database dump plus every copy of `RESOURCE_SECRET_KEY` still decrypts nothing
   without live, auditable Key Vault access. Existing rows re-wrap automatically
-  at startup when the provider changes, and back again if reverted.
+  at startup when the provider changes, and back again if reverted. The same
+  happens when the Key Vault key gets a new version: stored data keys move to
+  the current version at the next start, so a rotated or enlarged key protects
+  everything and the old version can be disabled.
 - **Secret classes.** Shared/team secrets and app-scope operational credentials
   wrap under the org KEK. Personal secrets are sealed to the owner's per-user
   vault public key. Nothing that is stored opens them — not the database, a
@@ -67,6 +70,11 @@ owner can unlock the private key.
   password. Users change their own password without losing personal secrets. An
   admin-forced **reset destroys** the user's vault and personal secrets by
   design — a reset cannot recover secrets only the user's credential could open.
+  **Deleting a user** removes the account with its sessions, its vault and its
+  personal objects, which nobody else could open anyway. Shared objects the user
+  owned are kept and pass to the administrator who deleted the account. The
+  user is taken off every sharing list; an object that was shared with that one
+  person only stays closed to everyone but its owner.
 - **Recovery.** A personal vault is intentionally unrecoverable without the
   owner's credential: losing the sole passkey with no passphrase means the
   personal secrets are gone. Operationally this is treated as a security event,

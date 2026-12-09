@@ -688,6 +688,28 @@ func (r *Repository) DeleteUser(ctx context.Context, id string, targetName strin
 	}
 	sharedReassigned := int(reassignTag.RowsAffected())
 
+	// Take the user out of the sharing lists of other people's objects. A
+	// Microsoft account keeps its id, so without this a deleted user who signs
+	// in again would get back everything that had been shared with them.
+	// An object whose lists would end up empty is not left that way: empty
+	// lists mean "everyone with access to the category", which would open an
+	// object that was shared with this one person only. Its list then names
+	// its owner, who has access anyway, so nobody gains anything.
+	if _, err := tx.Exec(ctx, `
+		update resources
+		set allowed_users = case
+		      when cardinality(array_remove(allowed_users, $1)) > 0 or cardinality(allowed_groups) > 0
+		        then array_remove(allowed_users, $1)
+		      when coalesce(nullif(owner_user_id, ''), $2) <> ''
+		        then array[coalesce(nullif(owner_user_id, ''), $2)]
+		      else allowed_users
+		    end,
+		    updated_at = now()
+		where $1 = any(allowed_users)
+	`, id, newOwnerID); err != nil {
+		return DeleteUserResult{}, err
+	}
+
 	// Remove the user's personal credential overrides on connections they don't own.
 	if _, err := tx.Exec(ctx, `delete from connection_user_password_overrides where user_id = $1`, id); err != nil {
 		return DeleteUserResult{}, err

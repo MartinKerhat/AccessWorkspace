@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -125,6 +126,18 @@ func New(cfg Config) (*App, error) {
 		// and stay far from Key Vault rate limits; DEKs live in memory only.
 		cached := resources.NewCachingKEKProvider(kek, 5*time.Minute)
 		if cfg.KEKProvider == "azure_key_vault" {
+			// Which key version wraps new data keys. Rows wrapped by an older
+			// version are moved to it by the migrations below, so a rotated
+			// key (to a larger size, say) ends up protecting everything and
+			// the old version can be disabled afterwards. Not knowing it
+			// only means those rows stay where they are.
+			if resolver, ok := kek.(resources.KeyVersionResolver); ok {
+				if version, err := resolver.ResolveCurrentKeyVersion(ctx); err != nil {
+					log.Printf("key vault KEK: could not determine the current key version, stored secrets stay on the version that wrapped them: %v", err)
+				} else {
+					log.Printf("key vault KEK: wrapping with key version %s", version)
+				}
+			}
 			secretCipher.UseKEKProvider(cached)
 		} else {
 			// Vault configured but not active (e.g. rolled back to local):

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,6 +267,7 @@ func (s *AdminConfigStore) UpgradeSecretSettings(ctx context.Context) error {
 		return err
 	}
 
+	moved := 0
 	for key, value := range pending {
 		plain, layers, err := s.cipher.DecryptFully(ctx, value)
 		if err != nil {
@@ -286,6 +288,7 @@ func (s *AdminConfigStore) UpgradeSecretSettings(ctx context.Context) error {
 			`, key, rewrapped, value); err != nil {
 				return err
 			}
+			moved++
 			continue
 		}
 		encrypted, err := s.cipher.EncryptForStorage(ctx, plain, resources.SecretClassAppScope)
@@ -300,6 +303,9 @@ func (s *AdminConfigStore) UpgradeSecretSettings(ctx context.Context) error {
 		`, key, encrypted, value); err != nil {
 			return err
 		}
+	}
+	if moved > 0 {
+		log.Printf("secret encryption: moved %d workspace settings to the current key", moved)
 	}
 	return nil
 }

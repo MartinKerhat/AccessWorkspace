@@ -2,10 +2,12 @@ package resources
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,54 @@ type azureKeyVaultKEK struct {
 	client   *azkeys.Client
 	vaultURL string
 	keyName  string
+	// currentKID is the key version that wraps new DEKs, as learned by
+	// ResolveCurrentKeyVersion. Empty until then.
+	currentKID string
+}
+
+// KeyVersionResolver is implemented by the Key Vault provider: startup asks
+// it once which key version is current, before the rewrap migration runs.
+type KeyVersionResolver interface {
+	ResolveCurrentKeyVersion(ctx context.Context) (string, error)
+}
+
+// ResolveCurrentKeyVersion finds out which version of the key wraps new DEKs
+// and remembers it, so that rows wrapped by an older version can be told
+// apart. It asks by wrapping a throwaway value: that needs only the wrap
+// permission the provider cannot work without, where reading the key's
+// properties would need one more. Call during startup wiring only.
+func (p *azureKeyVaultKEK) ResolveCurrentKeyVersion(ctx context.Context) (string, error) {
+	probe := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, probe); err != nil {
+		return "", err
+	}
+	algorithm := azkeys.EncryptionAlgorithmRSAOAEP256
+	result, err := p.client.WrapKey(ctx, p.keyName, "", azkeys.KeyOperationParameters{
+		Algorithm: &algorithm,
+		Value:     probe,
+	}, nil)
+	if err != nil {
+		return "", fmt.Errorf("key vault wrap: %w", err)
+	}
+	if result.KID == nil || string(*result.KID) == "" {
+		return "", errors.New("key vault wrap returned no key id")
+	}
+	p.currentKID = string(*result.KID)
+	return result.KID.Version(), nil
+}
+
+// WrappedByCurrentKey compares the key version recorded in the wrap with the
+// current one. Anything it cannot judge counts as current, so a doubt never
+// starts a rewrap.
+func (p *azureKeyVaultKEK) WrappedByCurrentKey(wrapped []byte) bool {
+	if p.currentKID == "" {
+		return true
+	}
+	var payload azureWrappedDEK
+	if err := json.Unmarshal(wrapped, &payload); err != nil || payload.KID == "" {
+		return true
+	}
+	return strings.EqualFold(payload.KID, p.currentKID)
 }
 
 // azureWrappedDEK is the stored wrap payload. The kid records exactly which
@@ -122,6 +172,13 @@ func NewCachingKEKProvider(inner KEKProvider, ttl time.Duration) KEKProvider {
 
 func (c *cachingKEKProvider) ID() string {
 	return c.inner.ID()
+}
+
+func (c *cachingKEKProvider) WrappedByCurrentKey(wrapped []byte) bool {
+	if checker, ok := c.inner.(keyVersionChecker); ok {
+		return checker.WrappedByCurrentKey(wrapped)
+	}
+	return true
 }
 
 func (c *cachingKEKProvider) WrapDEK(ctx context.Context, dek []byte) ([]byte, error) {

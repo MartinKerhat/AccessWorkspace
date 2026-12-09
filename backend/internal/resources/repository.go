@@ -3,6 +3,7 @@ package resources
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -62,6 +63,7 @@ func (r *Repository) UpgradeSecretEncryption(ctx context.Context, cipher *Secret
 		return err
 	}
 
+	rewrapped := 0
 	for id, row := range pending {
 		value := row.value
 
@@ -90,11 +92,13 @@ func (r *Repository) UpgradeSecretEncryption(ctx context.Context, cipher *Secret
 			encrypted, err = cipher.EncryptPersonalForStorage(ctx, plain, ownerPublicKey)
 		case layers == 1 && !NeedsEncryptionUpgrade(value):
 			// Healthy shared/app v2 row: rewrap the DEK if the active KEK
-			// provider changed; otherwise leave untouched.
+			// provider changed or its key moved to a newer version;
+			// otherwise leave untouched.
 			if !cipher.NeedsRewrap(value) {
 				continue
 			}
 			encrypted, err = cipher.RewrapForStorage(ctx, value)
+			rewrapped++
 		default:
 			encrypted, err = cipher.EncryptForStorage(ctx, plain, SecretClassShared)
 		}
@@ -112,6 +116,9 @@ func (r *Repository) UpgradeSecretEncryption(ctx context.Context, cipher *Secret
 		`, id, encrypted, value); err != nil {
 			return err
 		}
+	}
+	if rewrapped > 0 {
+		log.Printf("secret encryption: moved %d stored secrets to the current key", rewrapped)
 	}
 	return nil
 }
