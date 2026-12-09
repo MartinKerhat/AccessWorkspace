@@ -8,7 +8,8 @@
 // encoded as UTF-16LE with CR LF line ends and a closing NUL, hashed with
 // SHA-256 and signed with RSA (PKCS #1 v1.5). The result travels as a
 // detached PKCS #7 SignedData without signed attributes, behind a 12-byte
-// header, in base64.
+// header, in base64. The SignedData carries the signing certificate and the
+// certificates of its chain.
 //
 // With no signed attributes there is no timestamp in the signature, so the
 // same profile and key always give the same bytes. The tests use that: they
@@ -16,6 +17,7 @@
 package rdpsign
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -27,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"unicode/utf16"
 )
@@ -99,7 +102,11 @@ const (
 // profileLines are the lines of the profile, without line ends. Lines for
 // settings outside the signed set are ignored here; they stay unsigned and
 // the client applies them as written.
-func Sign(profileLines []string, certificate *x509.Certificate, key crypto.Signer) ([]string, error) {
+//
+// chain holds the certificates above the signing one, up to its root. They
+// travel inside the signature, as they do when rdpsign.exe signs on a machine
+// that knows them.
+func Sign(profileLines []string, certificate *x509.Certificate, key crypto.Signer, chain ...*x509.Certificate) ([]string, error) {
 	if certificate == nil || key == nil {
 		return nil, errors.New("rdp signing needs a certificate and its key")
 	}
@@ -120,7 +127,7 @@ func Sign(profileLines []string, certificate *x509.Certificate, key crypto.Signe
 	if err != nil {
 		return nil, fmt.Errorf("sign rdp profile: %w", err)
 	}
-	der, err := encodeSignedData(certificate, signature)
+	der, err := encodeSignedData(certificate, chain, signature)
 	if err != nil {
 		return nil, err
 	}
@@ -186,8 +193,8 @@ var (
 )
 
 // The PKCS #7 structures, limited to what rdpsign.exe writes: one SHA-256
-// digest, no enclosed content, the signing certificate alone, one signer
-// identified by issuer and serial number, no attributes.
+// digest, no enclosed content, the certificates, one signer identified by
+// issuer and serial number, no attributes.
 type algorithmIdentifier struct {
 	Algorithm  asn1.ObjectIdentifier
 	Parameters asn1.RawValue
@@ -223,13 +230,24 @@ type signedDataEnvelope struct {
 	Content     asn1.RawValue
 }
 
-func encodeSignedData(certificate *x509.Certificate, signature []byte) ([]byte, error) {
+func encodeSignedData(certificate *x509.Certificate, chain []*x509.Certificate, signature []byte) ([]byte, error) {
+	// The certificates are a DER set: ordered by their encoding, not by
+	// their place in the chain.
+	encodings := [][]byte{certificate.Raw}
+	for _, link := range chain {
+		if link != nil && !bytes.Equal(link.Raw, certificate.Raw) {
+			encodings = append(encodings, link.Raw)
+		}
+	}
+	slices.SortFunc(encodings, bytes.Compare)
+	certificates := bytes.Join(encodings, nil)
+
 	sha256Algorithm := algorithmIdentifier{Algorithm: oidSHA256, Parameters: asn1.NullRawValue}
 	inner, err := asn1.Marshal(signedData{
 		Version:          1,
 		DigestAlgorithms: []algorithmIdentifier{sha256Algorithm},
 		ContentInfo:      contentInfo{ContentType: oidData},
-		Certificates:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: certificate.Raw},
+		Certificates:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: certificates},
 		SignerInfos: []signerInfo{{
 			Version:             1,
 			IssuerAndSerial:     issuerAndSerial{Issuer: asn1.RawValue{FullBytes: certificate.RawIssuer}, Serial: certificate.SerialNumber},

@@ -360,13 +360,16 @@ func writeRDPProfile(item payload.LaunchPayload, host string, port string, metad
 	return profilePath, true, nil
 }
 
-func buildRDPProfileLines(host string, port string, metadata map[string]interface{}, username string, domain string) []string {
+// rdpConnectionLines are the lines of a profile that a signature covers: where
+// the session goes and how it authenticates. A workspace that signs profiles
+// itself builds the same lines from the same payload (rdpConnectionLines in
+// backend/internal/resources/launch_rdp.go), and its signature is used only
+// when the two agree, so a change here needs the same change there.
+func rdpConnectionLines(host string, port string, gateway string) []string {
 	lines := []string{
-		fmt.Sprintf("full address:s:%s:%s", strings.TrimSpace(host), strings.TrimSpace(port)),
+		fmt.Sprintf("full address:s:%s:%s", host, port),
 		"prompt for credentials:i:0",
 		"promptcredentialonce:i:1",
-		"session bpp:i:32",
-		"smart sizing:i:1",
 		"negotiate security layer:i:1",
 		"enablecredsspsupport:i:1",
 		"authentication level:i:0",
@@ -377,7 +380,7 @@ func buildRDPProfileLines(host string, port string, metadata map[string]interfac
 	// = always use the gateway; gatewaycredentialssource:i:0 + the
 	// promptcredentialonce above = reuse the connection's own credentials for the
 	// gateway (no separate gateway login).
-	if gateway := strings.TrimSpace(payload.MetadataString(metadata, "connectionGatewayHost")); gateway != "" {
+	if gateway != "" {
 		lines = append(lines,
 			fmt.Sprintf("gatewayhostname:s:%s", gateway),
 			"gatewayusagemethod:i:1",
@@ -385,6 +388,22 @@ func buildRDPProfileLines(host string, port string, metadata map[string]interfac
 			"gatewayprofileusagemethod:i:1",
 		)
 	}
+	return lines
+}
+
+// buildRDPProfileLines returns a whole profile: the signed connection lines
+// first, then the settings a signature does not cover (account, screen), which
+// are this machine's and this user's.
+func buildRDPProfileLines(host string, port string, metadata map[string]interface{}, username string, domain string) []string {
+	lines := rdpConnectionLines(
+		strings.TrimSpace(host),
+		strings.TrimSpace(port),
+		strings.TrimSpace(payload.MetadataString(metadata, "connectionGatewayHost")),
+	)
+	lines = append(lines,
+		"session bpp:i:32",
+		"smart sizing:i:1",
+	)
 	if username != "" {
 		lines = append(lines, fmt.Sprintf("username:s:%s", username))
 	}

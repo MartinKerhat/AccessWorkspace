@@ -119,6 +119,25 @@ func MetadataSecret(metadata map[string]interface{}, key string) string {
 	return text
 }
 
+// MetadataStrings returns a metadata value that is a list of strings, each as
+// it was sent. Anything else, including a list with another kind of element,
+// gives nil.
+func MetadataStrings(metadata map[string]interface{}, key string) []string {
+	items, ok := metadata[key].([]interface{})
+	if !ok {
+		return nil
+	}
+	values := make([]string, 0, len(items))
+	for _, item := range items {
+		text, ok := item.(string)
+		if !ok {
+			return nil
+		}
+		values = append(values, text)
+	}
+	return values
+}
+
 func MetadataBool(metadata map[string]interface{}, key string) bool {
 	value, ok := metadata[key]
 	if !ok {

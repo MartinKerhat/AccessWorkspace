@@ -154,11 +154,18 @@ func (s *Service) ClearConnectionCredentialOverride(ctx context.Context, user au
 	return nil
 }
 
-func (s *Service) ResolveLaunchTicket(_ context.Context, ticket string) (LaunchPayload, error) {
+// ResolveLaunchTicket trades a one-time ticket for its launch payload.
+// launcherVersion is the version the redeeming launcher announced, empty when
+// it announced none; it decides how an RDP profile gets its signature.
+func (s *Service) ResolveLaunchTicket(ctx context.Context, ticket string, launcherVersion string) (LaunchPayload, error) {
 	if s.launchTickets == nil {
 		return LaunchPayload{}, ErrNotFound
 	}
-	return s.launchTickets.Redeem(ticket)
+	payload, err := s.launchTickets.Redeem(ticket)
+	if err != nil {
+		return LaunchPayload{}, err
+	}
+	return s.addRDPSigning(ctx, payload, launcherVersion), nil
 }
 
 func buildLaunchPayload(resource Resource) LaunchPayload {
@@ -247,21 +254,8 @@ func (s *Service) buildLauncherPayload(ctx context.Context, user auth.User, reso
 	launcherPayload.Metadata["connectionName"] = resource.Name
 	launcherPayload.Metadata["connectionDomain"] = resource.ConnectionDomain
 	launcherPayload.Metadata["connectionAutomaticLogon"] = resource.ConnectionAutomaticLogon
-	if resource.Type == TypeRDP && s.rdpSigning != nil {
-		config, err := s.rdpSigning.GetRDPSigningRuntime(ctx)
-		if err != nil {
-			return LaunchPayload{}, err
-		}
-		if config.Enabled && config.CertificateConfigured {
-			launcherPayload.Metadata["rdpSigningEnabled"] = true
-			launcherPayload.Metadata["rdpSigningSubject"] = config.Subject
-			launcherPayload.Metadata["rdpSigningThumbprintSha256"] = config.ThumbprintSHA256
-			launcherPayload.Metadata["rdpSigningPfxBase64"] = config.PFXBase64
-			launcherPayload.Metadata["rdpSigningPfxPassword"] = config.PFXPassword
-			launcherPayload.Metadata["rdpSigningLeafCertBase64"] = config.LeafCertBase64
-			launcherPayload.Metadata["rdpSigningRootCertBase64"] = config.RootCertBase64
-		}
-	}
+	// What an RDP profile needs for its signature is added when the ticket
+	// is redeemed (addRDPSigning): it depends on the launcher that asks.
 
 	secretValue, err := s.resolveLaunchSecret(ctx, user, resource)
 	if err != nil {

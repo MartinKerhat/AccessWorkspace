@@ -209,6 +209,31 @@ export function useAdminConfig({ session, setBusy, setMessage, onEntraHint }: Us
     }
   }
 
+  async function handleReplaceRDPSigningCertificate() {
+    if (!session) {
+      return;
+    }
+    const confirmed = window.confirm(
+      "Make a new RDP signing certificate?\n\n" +
+        "The current certificate stops being used. At its next RDP connection, each Windows machine asks once for administrator approval to trust the new publisher."
+    );
+    if (!confirmed) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.replaceRDPSigningCertificate();
+      const response = await api.adminConfig();
+      setAdminConfig(response);
+      setAdminForm(toAdminForm(response));
+      setMessage("New RDP signing certificate made. Windows machines confirm the new publisher at their next RDP connection.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Failed to make a new RDP signing certificate");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // Sign-out reset: mirrors exactly what App.signOut used to do inline.
   function reset() {
     setAdminConfig(null);
@@ -231,6 +256,7 @@ export function useAdminConfig({ session, setBusy, setMessage, onEntraHint }: Us
     handleSaveNotificationAdminConfig,
     handleRefreshNotificationDeliveries,
     handleGenerateRDPSigningTestCertificate,
+    handleReplaceRDPSigningCertificate,
     reset
   };
 }

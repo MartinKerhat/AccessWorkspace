@@ -50,7 +50,12 @@ func (p rdpSigningProvider) GetRDPSigningRuntime(ctx context.Context) (resources
 		PFXPassword:           config.PFXPassword,
 		LeafCertBase64:        config.LeafCertBase64,
 		RootCertBase64:        config.RootCertBase64,
+		KeyStaysOnServer:      config.KeyStaysOnServer,
 	}, nil
+}
+
+func (p rdpSigningProvider) SignRDPProfile(ctx context.Context, profileLines []string) (resources.RDPProfileSignature, error) {
+	return p.store.SignRDPProfile(ctx, profileLines)
 }
 
 func (p adminConfigProvider) GetRDPSigningPublic(ctx context.Context) (api.RDPSigningPublicConfig, error) {

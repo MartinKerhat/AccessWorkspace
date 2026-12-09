@@ -183,6 +183,23 @@ owner can unlock the private key.
   launcher writes the entries with the credential API, so the password is on
   no command line, and removes them when the session window closes, or after
   ten minutes when the session lasts longer.
+- Windows warns about an unknown publisher when it opens an unsigned `.rdp`
+  file. With RDP signing on (Administration → Connections) the workspace
+  signs each profile's connection settings (address, gateway, how the session
+  authenticates) with a certificate it makes for itself, and the launcher asks
+  each Windows machine once to trust that publisher. The signing key stays on
+  the server, encrypted like the other sensitive settings; the launcher
+  receives the signature. It uses a signature only when it covers exactly the
+  connection settings the launcher writes itself, so signing gives a
+  workspace no way to add a setting to a profile.
+- A signing certificate made before launcher 0.7.7 was sent to the launchers,
+  which signed the profiles themselves. It keeps working and Administration
+  marks it. **New signing certificate** replaces it with one whose key was
+  never handed out; each Windows machine then asks once for administrator
+  approval to trust the new publisher, at its next RDP connection. The
+  launcher removes the old key from the user's certificate store the first
+  time a profile arrives signed by the server. A signing certificate is valid
+  for three years; Administration shows the date.
 - Launch actions return structured payloads rather than executing anything
   server-side; the launcher redeems a one-time ticket so secrets never travel in
   a browser URI.

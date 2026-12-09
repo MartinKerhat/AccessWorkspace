@@ -22,6 +22,7 @@ import type {
   LauncherRuntime,
   LocalGroup,
   LocalGroupForm,
+  RDPSigningConfig,
   Resource,
   ResourceForm,
   ResourceSummary,
@@ -465,12 +466,14 @@ export const api = {
     });
   },
   generateRDPSigningTestCertificate() {
-    return request<{ enabled: boolean; certificateConfigured: boolean; subject: string; thumbprintSha256: string; generatedAt?: string }>(
-      "/admin/rdp-signing/test-certificate",
-      {
-        method: "POST"
-      }
-    );
+    return request<RDPSigningConfig>("/admin/rdp-signing/test-certificate", {
+      method: "POST"
+    });
+  },
+  replaceRDPSigningCertificate() {
+    return request<RDPSigningConfig>("/admin/rdp-signing/certificate", {
+      method: "POST"
+    });
   },
   myActivity() {
     return request<{ items: AuditEvent[] }>("/me/activity");

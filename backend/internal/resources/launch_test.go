@@ -122,7 +122,7 @@ func TestLaunchIssuesLauncherTicketForConnections(t *testing.T) {
 		t.Fatalf("expected launcher_ticket method, got %q", payload.Method)
 	}
 
-	resolved, err := service.ResolveLaunchTicket(context.Background(), ticket)
+	resolved, err := service.ResolveLaunchTicket(context.Background(), ticket, "")
 	if err != nil {
 		t.Fatalf("resolve launch ticket failed: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestLaunchUsesPersonalPasswordOverrideWhenPresent(t *testing.T) {
 		t.Fatalf("launch failed: %v", err)
 	}
 	ticket, _ := payload.Metadata["launcherTicket"].(string)
-	resolved, err := service.ResolveLaunchTicket(context.Background(), ticket)
+	resolved, err := service.ResolveLaunchTicket(context.Background(), ticket, "")
 	if err != nil {
 		t.Fatalf("resolve launch ticket failed: %v", err)
 	}

@@ -76,6 +76,27 @@ func (s *Server) handleGenerateRDPSigningTestCertificate(w http.ResponseWriter, 
 	writeJSON(w, http.StatusOK, view)
 }
 
+// handleReplaceRDPSigningCertificate makes a new RDP signing certificate in
+// place of the current one.
+func (s *Server) handleReplaceRDPSigningCertificate(w http.ResponseWriter, r *http.Request, user auth.User) {
+	if !user.IsAdmin {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
+	view, err := s.adminConfig.ReplaceRDPSigningCertificate(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = s.audit.Log(r.Context(), audit.LogParams{
+		EventType: audit.EventAdminConfigUpdated,
+		UserID:    user.ID,
+		UserName:  user.Name,
+		Metadata:  map[string]any{"action": "rdp_signing_certificate_replaced"},
+	})
+	writeJSON(w, http.StatusOK, view)
+}
+
 func (s *Server) handleListLocalGroups(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if !user.IsAdmin {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})

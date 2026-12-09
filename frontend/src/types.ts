@@ -268,7 +268,11 @@ export type RDPSigningConfig = {
   certificateConfigured: boolean;
   subject: string;
   thumbprintSha256: string;
+  // False for a certificate from before the server signed profiles itself:
+  // launchers received its key.
+  keyStaysOnServer: boolean;
   generatedAt?: string;
+  validUntil?: string;
 };
 
 export type KeyVaultSource = {

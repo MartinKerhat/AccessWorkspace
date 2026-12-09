@@ -250,6 +250,7 @@ export default function App() {
     handleSaveNotificationAdminConfig,
     handleRefreshNotificationDeliveries,
     handleGenerateRDPSigningTestCertificate,
+    handleReplaceRDPSigningCertificate,
     reset: resetAdminConfig
   } = useAdminConfig({
     session,
@@ -1155,6 +1156,7 @@ export default function App() {
                 busy={busy}
                 onSave={() => void handleSaveAdminConfig()}
                 onGenerateTestCertificate={() => void handleGenerateRDPSigningTestCertificate()}
+                onReplaceCertificate={() => void handleReplaceRDPSigningCertificate()}
               />
             ) : null}
 

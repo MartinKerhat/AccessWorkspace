@@ -54,15 +54,38 @@ func runRDPPlatform(item payload.LaunchPayload, host string, port string, gatewa
 
 	tempFile := ""
 	if login != "" {
-		var err error
-		var signRequired bool
-		tempFile, signRequired, err = writeRDPProfile(item, host, port, item.Metadata)
-		if err != nil {
-			return err
+		// A workspace that signs profiles itself sends the signature; an
+		// older one sends its signing key and the profile is signed here.
+		signature, signatureErr := serverRDPSignature(item.Metadata, rdpConnectionLines(host, port, gatewayHost))
+		if signatureErr != nil {
+			// The profile is then written without a signature and mstsc
+			// asks about the unknown publisher: better than no connection.
+			Logf("rdp: the workspace's signature is not used: %v", signatureErr)
 		}
-		Logf("rdp: profile %s (signRequired=%t, signingEnabled=%t)", tempFile, signRequired, payload.MetadataBool(item.Metadata, "rdpSigningEnabled"))
-		if err := ensureRDPSigningTrust(item.Metadata); err != nil {
-			return err
+		var err error
+		signRequired := false
+		if signature != nil {
+			lines := buildRDPProfileLines(host, port, item.Metadata,
+				payload.MetadataString(item.Metadata, "username"),
+				payload.MetadataString(item.Metadata, "connectionDomain"))
+			tempFile, err = writeServerSignedRDPProfile(item, append(lines, signature...))
+			if err != nil {
+				return err
+			}
+			Logf("rdp: profile %s (signed by the workspace)", tempFile)
+			removeHandedOutRDPSigningKey()
+		} else {
+			tempFile, signRequired, err = writeRDPProfile(item, host, port, item.Metadata)
+			if err != nil {
+				return err
+			}
+			signRequired = signRequired && signatureErr == nil
+			Logf("rdp: profile %s (signRequired=%t, signingEnabled=%t)", tempFile, signRequired, payload.MetadataBool(item.Metadata, "rdpSigningEnabled"))
+			if signatureErr == nil {
+				if err := ensureRDPSigningTrust(item.Metadata); err != nil {
+					return err
+				}
+			}
 		}
 		if payload.MetadataBool(item.Metadata, "rdpSigningEnabled") {
 			// Best-effort: ensure this machine trusts the deployment's RDP

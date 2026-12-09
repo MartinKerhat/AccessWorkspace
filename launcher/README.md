@@ -21,7 +21,8 @@ Shared behavior on every platform:
 Windows specifics:
 
 - starts native RDP through `mstsc.exe`, with a temporary credential handoff through Windows Credential Manager: the entries are written with the credential API (the password never appears on a command line) and removed when the remote desktop window closes, or after ten minutes if the session lasts longer. A launcher started by an `access-workspace://` link stays in the background until then
-- maintains stable per-connection `.rdp` profiles under `%LOCALAPPDATA%\AccessWorkspaceLauncher\profiles\rdp`, signed with `rdpsign.exe`, and installs the workspace-managed RDP signing certificate chain when needed
+- maintains stable per-connection `.rdp` profiles under `%LOCALAPPDATA%\AccessWorkspaceLauncher\profiles\rdp`. When the workspace has RDP signing on, it signs the profile's connection settings and sends the signature with the launch; the launcher takes it only for exactly the settings it writes itself, and the signing key never reaches the machine. The machine trusts the workspace's publisher once: an administrator prompt at the first RDP connection, and again after the workspace replaces its certificate
+- a workspace older than this way of signing sends its signing key instead, and the profile is then signed here with `rdpsign.exe`. The first launch signed by a workspace itself removes such a key from the user's certificate store
 - starts launcher-managed SSH password sessions in a visible console; falls back to the native SSH client when no stored password is present
 
 Linux specifics:
@@ -47,7 +48,7 @@ macOS specifics:
 Current limits:
 
 - SSH still assumes password-based auth for the managed flow and falls back to the native client for key-driven setups
-- RDP signing (Windows) currently assumes a workspace-managed test or uploaded certificate package instead of a production enterprise PKI workflow
+- RDP signing (Windows) uses a certificate the workspace makes for itself; signing with a certificate from an organization's own PKI is not supported
 
 ## Build
 

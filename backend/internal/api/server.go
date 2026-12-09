@@ -40,7 +40,7 @@ type ResourceService interface {
 	ClearConnectionCredentialOverride(ctx context.Context, user auth.User, connectionID string) error
 	Reveal(ctx context.Context, user auth.User, id string) (resources.RevealResult, error)
 	Launch(ctx context.Context, user auth.User, id string) (resources.LaunchPayload, error)
-	ResolveLaunchTicket(ctx context.Context, ticket string) (resources.LaunchPayload, error)
+	ResolveLaunchTicket(ctx context.Context, ticket string, launcherVersion string) (resources.LaunchPayload, error)
 	SyncKeyVault(ctx context.Context, user auth.User, sources []resources.KeyVaultSyncSourceConfig, automatic bool) (resources.KeyVaultSyncResult, error)
 	ImportKeyVaultSecrets(ctx context.Context, user auth.User, input resources.KeyVaultImportInput) (resources.KeyVaultImportResult, error)
 	ListWritableKeyVaultSources(ctx context.Context, user auth.User) ([]keyvault.Source, error)
@@ -97,6 +97,7 @@ type AdminConfigService interface {
 	UpdateKeyVaultSyncState(ctx context.Context, payload any) error
 	UpdateAppRegistrationSyncState(ctx context.Context, state any) error
 	GenerateTestRDPSigningCertificate(ctx context.Context) (any, error)
+	ReplaceRDPSigningCertificate(ctx context.Context) (any, error)
 }
 
 type RDPSigningPublicConfig struct {
@@ -444,6 +445,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleGenerateRDPSigningTestCertificate(w, r, user)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/admin/rdp-signing/certificate":
+		if !requireAuth(w, user, authErr) {
+			return
+		}
+		s.handleReplaceRDPSigningCertificate(w, r, user)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/directory":
 		if !requireAuth(w, user, authErr) {
 			return

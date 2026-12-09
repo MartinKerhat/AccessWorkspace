@@ -7,6 +7,7 @@ type Props = {
   busy: boolean;
   onSave: () => void;
   onGenerateTestCertificate: () => void;
+  onReplaceCertificate: () => void;
 };
 
 export function ConnectionsAdminSection({
@@ -15,8 +16,11 @@ export function ConnectionsAdminSection({
   onRdpSigningEnabledChange,
   busy,
   onSave,
-  onGenerateTestCertificate
+  onGenerateTestCertificate,
+  onReplaceCertificate
 }: Props) {
+  const signing = adminConfig?.rdpSigning;
+  const configured = signing?.certificateConfigured ?? false;
   return (
     <div className="admin-grid">
       <section className="panel">
@@ -28,7 +32,7 @@ export function ConnectionsAdminSection({
           <span className="muted">{adminConfig?.rdpSigning.certificateConfigured ? "Certificate ready" : "No certificate"}</span>
         </div>
         <p className="section-copy">
-          Generate a publisher certificate that the launcher can install into the current Windows user profile and use for signing managed RDP files before MSTSC opens them. Use this if your organization doesn't already have its own signing certificate.
+          Windows warns about an unknown publisher when it opens an RDP file that is not signed. With signing on, the workspace signs the profile of every RDP connection with its own certificate, and the launcher asks each Windows machine once to trust that publisher. The signing key stays on the server.
         </p>
         <div className="form-grid">
           <label className="checkbox wide">
@@ -61,14 +65,33 @@ export function ConnectionsAdminSection({
             <dt>Generated</dt>
             <dd>{adminConfig?.rdpSigning.generatedAt ? new Date(adminConfig.rdpSigning.generatedAt).toLocaleString() : "never"}</dd>
           </div>
+          <div>
+            <dt>Valid until</dt>
+            <dd>{signing?.validUntil ? new Date(signing.validUntil).toLocaleDateString() : "not set"}</dd>
+          </div>
+          <div>
+            <dt>Signing key</dt>
+            <dd>{!configured ? "not set" : signing?.keyStaysOnServer ? "stays on the server" : "was sent to launchers"}</dd>
+          </div>
         </dl>
+        {configured && !signing?.keyStaysOnServer ? (
+          <p className="section-copy">
+            This certificate dates from when launchers signed the profiles themselves, so its key was sent to them. The workspace now signs with it on the server. To retire the key, make a new signing certificate: each Windows machine then asks once for administrator approval to trust the new publisher.
+          </p>
+        ) : null}
         <div className="action-row">
           <button className="button primary" disabled={busy} onClick={onSave}>
             Save RDP signing settings
           </button>
-          <button className="button ghost" disabled={busy} onClick={onGenerateTestCertificate}>
-            Generate certificate
-          </button>
+          {configured ? (
+            <button className="button ghost" disabled={busy} onClick={onReplaceCertificate}>
+              New signing certificate
+            </button>
+          ) : (
+            <button className="button ghost" disabled={busy} onClick={onGenerateTestCertificate}>
+              Generate certificate
+            </button>
+          )}
         </div>
       </section>
     </div>

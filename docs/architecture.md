@@ -74,8 +74,13 @@ Per-category storage and retrieval rules are in [object-model.md](object-model.m
   bridge — Safari; see [Launching](#launching) for what is lost on that path
 
 The launch payload stays **semantic** — host, port, user, domain, gateway,
-options. Platform mechanics (`.rdp` files, `cmdkey`, `rdpsign`, FreeRDP
-arguments) are derived by the platform adapter, never sent by the backend.
+options. Platform mechanics (`.rdp` files, `cmdkey`, FreeRDP arguments) are
+derived by the platform adapter, never sent by the backend. One thing is added
+for Windows: the signature of the `.rdp` profile. The backend signs the
+connection lines the Windows adapter writes and sends them along with the
+signature, and the adapter uses the signature only when those lines are
+exactly its own, so the signing key stays on the server and the profile stays
+the adapter's.
 
 ### Browser extension
 

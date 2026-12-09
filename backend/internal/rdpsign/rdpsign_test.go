@@ -92,7 +92,10 @@ func loadWindowsVector(t *testing.T, name string) windowsVector {
 	return vector
 }
 
-var windowsVectors = []string{"plain", "gateway", "full"}
+// "issued" was signed with a 3072-bit certificate issued by a root of its
+// own, which is the kind a workspace makes; the others with a 2048-bit
+// self-signed one.
+var windowsVectors = []string{"plain", "gateway", "full", "issued"}
 
 // The text this package signs is the text Windows signed: the Windows
 // signature verifies over it with the certificate's public key.
@@ -119,7 +122,7 @@ func TestSignedMessageIsWhatWindowsSigned(t *testing.T) {
 func TestEncodingIsWhatWindowsWrote(t *testing.T) {
 	for _, name := range windowsVectors {
 		vector := loadWindowsVector(t, name)
-		der, err := encodeSignedData(vector.certificate, vector.signature)
+		der, err := encodeSignedData(vector.certificate, nil, vector.signature)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -244,6 +247,100 @@ func TestSign(t *testing.T) {
 	appended, err = Sign(withAlternate, certificate, key)
 	if err != nil || len(appended) != 2 {
 		t.Errorf("profile with its own alternate address: %d lines appended, err %v", len(appended), err)
+	}
+}
+
+// With a chain, the signature carries the chain's certificates next to the
+// signing one, in the order of a DER set, and still names the signing
+// certificate as the signer.
+func TestSignCarriesTheChain(t *testing.T) {
+	rootKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(7),
+		Subject:               pkix.Name{CommonName: "Test RDP Root"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	rootRaw, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := x509.ParseCertificate(rootRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(8),
+		Subject:      pkix.Name{CommonName: "Test RDP Publisher issued by the root"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+	}
+	leafRaw, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, &key.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(leafRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	profile := []string{"full address:s:host.example.invalid:3389"}
+	embedded := func(chain ...*x509.Certificate) ([]*x509.Certificate, signerInfo) {
+		t.Helper()
+		appended, err := Sign(profile, leaf, key, chain...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blob, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(strings.TrimPrefix(appended[len(appended)-1], signaturePrefix), " ", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envelope signedDataEnvelope
+		var data signedData
+		if _, err := asn1.Unmarshal(blob[12:], &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := asn1.Unmarshal(envelope.Content.Bytes, &data); err != nil {
+			t.Fatal(err)
+		}
+		certificates, err := x509.ParseCertificates(data.Certificates.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return certificates, data.SignerInfos[0]
+	}
+
+	alone, _ := embedded()
+	if len(alone) != 1 || !alone[0].Equal(leaf) {
+		t.Fatalf("without a chain: %d certificates", len(alone))
+	}
+	// The signing certificate given again as part of its chain is not doubled.
+	for _, chain := range [][]*x509.Certificate{{root}, {root, leaf}, {leaf, root, nil}} {
+		both, signer := embedded(chain...)
+		if len(both) != 2 {
+			t.Fatalf("with a chain: %d certificates", len(both))
+		}
+		if bytes.Compare(both[0].Raw, both[1].Raw) >= 0 {
+			t.Error("the certificates are not in the order of a DER set")
+		}
+		if !slices.ContainsFunc(both, leaf.Equal) || !slices.ContainsFunc(both, root.Equal) {
+			t.Error("the signature does not carry both the signing certificate and its root")
+		}
+		if signer.IssuerAndSerial.Serial.Cmp(leaf.SerialNumber) != 0 || !bytes.Equal(signer.IssuerAndSerial.Issuer.FullBytes, leaf.RawIssuer) {
+			t.Error("the signer is not the signing certificate")
+		}
 	}
 }
 

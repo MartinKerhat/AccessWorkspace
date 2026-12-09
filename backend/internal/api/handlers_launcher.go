@@ -53,7 +53,8 @@ func (s *Server) handleLaunchTicketResolve(w http.ResponseWriter, r *http.Reques
 	required := s.requiredLauncherVersion(r.Context())
 	// Older launchers must upgrade; a launcher newer than the published
 	// artifacts (e.g. a dev build) is fine.
-	if version := strings.TrimSpace(r.Header.Get("X-Access-Workspace-Launcher-Version")); version != "" && artifacts.CompareVersions(version, required) < 0 {
+	version := strings.TrimSpace(r.Header.Get("X-Access-Workspace-Launcher-Version"))
+	if version != "" && artifacts.CompareVersions(version, required) < 0 {
 		writeJSON(w, http.StatusPreconditionFailed, map[string]string{
 			"error":           "launcher upgrade required",
 			"requiredVersion": required,
@@ -66,7 +67,7 @@ func (s *Server) handleLaunchTicketResolve(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	result, err := s.resources.ResolveLaunchTicket(r.Context(), ticket)
+	result, err := s.resources.ResolveLaunchTicket(r.Context(), ticket, version)
 	if err != nil {
 		writeError(w, err)
 		return

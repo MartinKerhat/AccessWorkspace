@@ -8,3 +8,10 @@ not its private key.
 
 Hosts and names in the profiles are made up. `full.rdp` sets every setting
 rdpsign.exe knows, plus some it leaves unsigned.
+
+`issued.rdp` is a profile as the launcher writes one for a connection through a
+gateway. It was signed with a 3072-bit certificate issued by a root of its own,
+both thrown away after signing. That root was not trusted on the machine, and
+rdpsign.exe then puts the signing certificate alone into the signature. On a
+machine that trusts the root it adds the root as well, ahead of the signing
+certificate; this package always sends both.

@@ -74,6 +74,9 @@ func notifiableExpiryType(resourceType ResourceType) bool {
 
 type RDPSigningConfigProvider interface {
 	GetRDPSigningRuntime(ctx context.Context) (RDPSigningRuntimeConfig, error)
+	// SignRDPProfile signs the lines of an .rdp profile with the workspace's
+	// signing certificate and returns the lines to append to the profile.
+	SignRDPProfile(ctx context.Context, profileLines []string) (RDPProfileSignature, error)
 }
 
 type RDPSigningRuntimeConfig struct {
@@ -85,6 +88,18 @@ type RDPSigningRuntimeConfig struct {
 	PFXPassword           string
 	LeafCertBase64        string
 	RootCertBase64        string
+	// KeyStaysOnServer is set for a certificate made since the server signs
+	// profiles itself. Its key is never part of a launch payload. A
+	// certificate without the mark dates from when every launcher received
+	// the key, so that key has to be treated as known to the clients.
+	KeyStaysOnServer bool
+}
+
+// RDPProfileSignature is what the server adds to a profile it signed.
+type RDPProfileSignature struct {
+	Lines      []string
+	Subject    string
+	Thumbprint string
 }
 
 // VaultPublicKeyResolver looks up a user's personal-vault public key.
