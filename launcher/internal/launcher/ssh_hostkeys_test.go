@@ -152,11 +152,13 @@ func TestHostCertificateIsComparedByItsKey(t *testing.T) {
 
 	certificate := func(serial uint64) *ssh.Certificate {
 		cert := &ssh.Certificate{
-			Key:         hostKey,
-			Serial:      serial,
-			CertType:    ssh.HostCert,
-			KeyId:       "server",
-			ValidBefore: ssh.CertTimeInfinity,
+			Key:      hostKey,
+			Serial:   serial,
+			CertType: ssh.HostCert,
+			KeyId:    "server",
+			// x/crypto refuses to sign a certificate without principals.
+			ValidPrincipals: []string{"server.example.com"},
+			ValidBefore:     ssh.CertTimeInfinity,
 		}
 		if err := cert.SignCert(rand.Reader, authority); err != nil {
 			t.Fatal(err)
